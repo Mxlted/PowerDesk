@@ -30,7 +30,8 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="32,24" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
+    <Grid Margin="32,24" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop"
+          IsEnabled="{Binding IsSaving, Converter={StaticResource InverseBool}}" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -38,13 +39,17 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <DockPanel Grid.Row="0">
-            <StackPanel DockPanel.Dock="Left">
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,16,0">
                 <TextBlock Style="{StaticResource TextDisplay}" Text="PathEditor"/>
-                <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                           Text="Review and edit User or Machine PATH entries with validation and backups. Drop a folder (or a program inside it) anywhere on this page to add it."/>
-                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                    <Border Style="{StaticResource Pill}"
+                <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Text="Edit User or Machine PATH. Drop a folder or program here to add its folder."/>
+                <WrapPanel Margin="0,8,0,0">
+                    <Border Style="{StaticResource Pill}" Margin="0,0,6,0"
                             Visibility="{Binding ShowAdminHint, Converter={StaticResource BoolToVis}}">
                         <TextBlock Style="{StaticResource TextCaption}" Foreground="{DynamicResource WarningBrush}"
                                    Text="Administrator required to save the Machine PATH"/>
@@ -54,9 +59,9 @@
                         <TextBlock Style="{StaticResource TextCaption}" Foreground="{DynamicResource InfoBrush}"
                                    Text="Unsaved changes"/>
                     </Border>
-                </StackPanel>
+                </WrapPanel>
             </StackPanel>
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                 <Button Content="Copy PATH" Command="{Binding CopyRawPathCommand}"
                         ToolTip="Copy the edited PATH string to the clipboard"/>
                 <Button Content="Relaunch as administrator" Margin="8,0,0,0"
@@ -66,9 +71,9 @@
                 <Button Content="Reload" Margin="8,0,0,0" Command="{Binding LoadPathCommand}"
                         ToolTip="Re-read the PATH from the registry, discarding unsaved edits (F5)"/>
                 <Button Content="Save" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}" Command="{Binding SavePathCommand}"
-                        ToolTip="Write the edited PATH to the registry (a backup of the current value is kept)"/>
+                        ToolTip="Back up the current PATH, then save your edits (Ctrl+S)"/>
             </StackPanel>
-        </DockPanel>
+        </Grid>
 
         <Grid Grid.Row="1" Margin="0,16,0,4">
             <Grid.ColumnDefinitions>

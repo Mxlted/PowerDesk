@@ -14,7 +14,7 @@ PowerDesk currently includes these built-in tools:
 - **HostProfiles** - save and apply Windows hosts-file profiles with timestamped backups. Import a hosts file by dropping it onto the page, export profiles as text, and open the backups folder in one click.
 - **ColorPicker** - pick colors from a dialog or themed screen picker, sample pixels, and copy HEX/RGB/HSL values.
 - **FileLockFinder** - find processes locking a file or folder using Windows Restart Manager, drag in targets, then inspect or stop lock owners with confirmation.
-- **PathEditor** - edit User or Machine PATH entries with duplicate detection, asynchronous missing-folder validation, backups, and environment-change broadcast. Drop folders (or a program inside one) onto the page to append them.
+- **PathEditor** - edit User or Machine PATH entries, check for duplicate or missing folders, and restore backups. Drop folders or programs onto the page to add their folders. Save backs up the original value first. If the backup fails or PowerDesk detects an outside change, it keeps your draft and stops the write. Use **Copy PATH** before reloading to keep your edits.
 
 PowerDesk runs entirely on your machine. No account, no sign-in, no telemetry, no network calls.
 

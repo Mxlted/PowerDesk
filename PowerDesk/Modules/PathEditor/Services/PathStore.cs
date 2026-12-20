@@ -11,8 +11,8 @@ internal interface IPathStore
     /// <summary>Raw PATH text with %VARS% left intact; empty when the value is absent.</summary>
     string Read(PathScope scope);
 
-    /// <summary>Writes the PATH value as REG_EXPAND_SZ and notifies other processes.</summary>
-    void Write(PathScope scope, string value);
+    /// <summary>Rechecks the raw value before writing. Returns false if the scope changed externally.</summary>
+    bool TryWrite(PathScope scope, string expected, string value);
 }
 
 /// <summary>
@@ -30,17 +30,22 @@ internal sealed class RegistryPathStore : IPathStore
     public string Read(PathScope scope)
     {
         using var key = Open(scope, writable: false);
-        if (key is null) return string.Empty;
-        return key.GetValue(ValueName, string.Empty, RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? string.Empty;
+        return key is null ? string.Empty : ReadRaw(key);
     }
 
-    public void Write(PathScope scope, string value)
+    private static string ReadRaw(RegistryKey key) =>
+        key.GetValue(ValueName, string.Empty, RegistryValueOptions.DoNotExpandEnvironmentNames) as string
+            ?? throw new InvalidOperationException("The PATH registry value is not a string.");
+
+    public bool TryWrite(PathScope scope, string expected, string value)
     {
         using var key = Open(scope, writable: true)
             ?? throw new InvalidOperationException($"The {scope} environment registry key could not be opened for writing.");
-        key.SetValue(ValueName, value ?? string.Empty, RegistryValueKind.ExpandString);
+        if (!string.Equals(ReadRaw(key), expected, StringComparison.Ordinal)) return false;
+        key.SetValue(ValueName, value, RegistryValueKind.ExpandString);
         key.Flush();
         BroadcastEnvironmentChange();
+        return true;
     }
 
     private static RegistryKey? Open(PathScope scope, bool writable)

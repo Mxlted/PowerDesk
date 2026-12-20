@@ -32,5 +32,5 @@ public sealed class PathEditorModule(
     public UserControl CreateView() => new PathEditorView(ViewModel);
 
     public Task InitializeAsync() => ViewModel.InitializeAsync();
-    public Task ShutdownAsync() => ViewModel.ShutdownAsync();
+    public Task ShutdownAsync() => Task.CompletedTask;
 }

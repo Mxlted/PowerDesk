@@ -8,8 +8,16 @@ using PowerDesk.Modules.PathEditor.ViewModels;
 
 namespace PowerDesk.Tests.Modules;
 
-public sealed class PathEditorTests
+public sealed class PathEditorTests : IDisposable
 {
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
+    private readonly StatusService _status = new();
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
+    }
+
     private sealed class NullLogger : ILogger
     {
         public string LogFilePath => string.Empty;
@@ -22,9 +30,11 @@ public sealed class PathEditorTests
     {
         public bool Answer { get; set; } = true;
         public int Calls { get; private set; }
+        public bool Destructive { get; private set; }
         public bool Confirm(string message, string title, bool destructive = false)
         {
             Calls++;
+            Destructive = destructive;
             return Answer;
         }
     }
@@ -37,26 +47,34 @@ public sealed class PathEditorTests
             [PathScope.Machine] = @"%SystemRoot%\system32;%SystemRoot%;C:\Program Files\Git\cmd",
         };
         public List<(PathScope Scope, string Value)> Writes { get; } = new();
+        public bool FailRead { get; set; }
+        public Action? BeforeWrite { get; set; }
 
-        public string Read(PathScope scope) => Values.TryGetValue(scope, out var v) ? v : string.Empty;
-
-        public void Write(PathScope scope, string value)
+        public string Read(PathScope scope)
         {
+            if (FailRead) throw new IOException("Unavailable");
+            return Values[scope];
+        }
+
+        public bool TryWrite(PathScope scope, string expected, string value)
+        {
+            BeforeWrite?.Invoke();
+            if (Read(scope) != expected) return false;
             Writes.Add((scope, value));
             Values[scope] = value;
+            return true;
         }
     }
 
-    private static (PathEditorViewModel Vm, FakePathStore Store, FakeConfirm Confirm, string SettingsFile) CreateViewModel()
+    private (PathEditorViewModel Vm, FakePathStore Store, FakeConfirm Confirm, string SettingsFile) CreateViewModel()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
-        var file = Path.Combine(dir, "settings.json");
+        var file = Path.Combine(_dir, "settings.json");
         var store = new FakePathStore();
         var confirm = new FakeConfirm();
         var vm = new PathEditorViewModel(
             new NullLogger(),
             new JsonStorageService(new NullLogger()),
-            new StatusService(),
+            _status,
             new RecentActionsService(),
             new PermissionService(),
             confirm,
@@ -320,7 +338,215 @@ public sealed class PathEditorTests
         Assert.Equal(@"%USERPROFILE%\bin;C:\Tools;", backup.Value);
         Assert.True(vm.HasBackups);
         Assert.True(File.Exists(file));
-        Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
+    }
+
+    [Fact]
+    public async Task Save_UneditedPathDoesNotNormalizeOrBackItUp()
+    {
+        var (vm, store, confirm, file) = CreateViewModel();
+        await vm.InitializeAsync();
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Equal(0, confirm.Calls);
+        Assert.Empty(store.Writes);
+        Assert.EndsWith(";", store.Values[PathScope.User]);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task Save_RestoredBackupIsCheckedAgainstTheCorrectScope()
+    {
+        var (vm, store, _, _) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.SelectedScope = PathScope.Machine;
+        var userBefore = store.Values[PathScope.User];
+        var machineBefore = store.Values[PathScope.Machine];
+
+        vm.RestoreBackupCommand.Execute(new PathBackup { Scope = PathScope.User, Value = @"C:\Previous" });
+        Assert.Empty(store.Writes);
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Equal((PathScope.User, @"C:\Previous"), Assert.Single(store.Writes));
+        Assert.Equal(userBefore, Assert.Single(vm.Backups).Value);
+        Assert.Equal(machineBefore, store.Values[PathScope.Machine]);
+    }
+
+    [Fact]
+    public async Task Save_PersistsRawBackupBeforeWriteAndUsesFreshBaselineAfterSuccess()
+    {
+        var (vm, store, _, file) = CreateViewModel();
+        await vm.InitializeAsync();
+        string? onDiskAtWrite = null;
+        store.BeforeWrite = () => onDiskAtWrite = File.ReadAllText(file);
+        vm.Entries[1].Value = @"C:\Next";
+        await vm.SavePathCommand.ExecuteAsync(null);
+
+        Assert.NotNull(onDiskAtWrite);
+        using var json = System.Text.Json.JsonDocument.Parse(onDiskAtWrite);
+        Assert.Equal(@"%USERPROFILE%\bin;C:\Tools;", json.RootElement.GetProperty("backups")[0].GetProperty("value").GetString());
+        vm.Entries[1].Value = @"C:\Last";
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Equal(2, store.Writes.Count);
+        Assert.Equal(@"%USERPROFILE%\bin;C:\Next", vm.Backups[0].Value);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Fact]
+    public async Task Save_WhenBackupFails_LeavesPathAndHistoryUntouchedAndCanRetry()
+    {
+        var (vm, store, _, file) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.Entries[1].Value = @"C:\Next";
+        Directory.CreateDirectory(file + ".tmp");
+        await vm.SavePathCommand.ExecuteAsync(null);
+
+        Assert.Empty(store.Writes);
+        Assert.Empty(vm.Backups);
+        Assert.True(vm.IsDirty);
+        Assert.False(vm.IsSaving);
+        Assert.Equal(StatusKind.Error, _status.Kind);
+        Directory.Delete(file + ".tmp");
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Single(store.Writes);
+        Assert.Single(vm.Backups);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Fact]
+    public async Task Save_CorruptHistoryPreventsRegistryWrite()
+    {
+        var (vm, store, _, file) = CreateViewModel();
+        Directory.CreateDirectory(_dir);
+        const string corrupt = "{\"backups\":[null]}";
+        await File.WriteAllTextAsync(file, corrupt);
+        await vm.InitializeAsync();
+        vm.Entries[0].Value = @"C:\Edit";
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Equal(corrupt, await File.ReadAllTextAsync(file));
+        Assert.True(vm.IsDirty);
+        Assert.Empty(store.Writes);
+        Assert.Empty(vm.Backups);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Save_ExternalChangeBeforeOrDuringBackup_PreservesBothValues(bool afterBackup)
+    {
+        var (vm, store, _, _) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.Entries[1].Value = @"C:\Draft";
+        void ExternalChange() => store.Values[PathScope.User] = @"C:\External";
+        if (afterBackup) store.BeforeWrite = ExternalChange;
+        else ExternalChange();
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Empty(store.Writes);
+        Assert.Equal(@"C:\External", store.Values[PathScope.User]);
+        Assert.True(vm.IsDirty);
+        Assert.Equal(@"C:\Draft", vm.Entries[1].Value);
+        Assert.Equal(afterBackup, vm.HasBackups);
+        Assert.Equal(StatusKind.Warning, _status.Kind);
+    }
+
+    [Fact]
+    public async Task Save_RegistryFailureKeepsRealBackupAndRetryDoesNotDuplicateIt()
+    {
+        var (vm, store, _, file) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.Entries[1].Value = @"C:\Draft";
+        store.BeforeWrite = () => throw new UnauthorizedAccessException();
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Empty(store.Writes);
+        Assert.True(vm.IsDirty);
+        Assert.True(File.Exists(file));
+        Assert.Single(vm.Backups);
+        store.BeforeWrite = null;
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Single(vm.Backups);
+        Assert.Single(store.Writes);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Fact]
+    public async Task Save_EditDuringWriteStillShowsAsUnsaved()
+    {
+        var (vm, store, _, _) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.Entries[1].Value = @"C:\First";
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        store.BeforeWrite = () =>
+        {
+            started.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+        };
+        var pending = vm.SavePathCommand.ExecuteAsync(null);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(vm.SavePathCommand.CanExecute(null));
+            vm.Entries[1].Value = @"C:\Later";
+            vm.LoadPathCommand.Execute(null);
+        }
+        finally { release.Set(); }
+        await pending;
+        Assert.True(vm.IsDirty);
+        Assert.Equal(@"C:\Later", vm.Entries[1].Value);
+        Assert.EndsWith(@"C:\First", Assert.Single(store.Writes).Value);
+    }
+
+    [Fact]
+    public async Task FailedReloadOrRestore_KeepsDraftAndDisablesUnsafeSave()
+    {
+        var (vm, store, _, _) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.Entries[1].Value = @"C:\Draft";
+        store.FailRead = true;
+        vm.LoadPathCommand.Execute(null);
+        vm.LoadPathCommand.Execute(null);
+        vm.RestoreBackupCommand.Execute(new PathBackup { Scope = PathScope.Machine, Value = "other" });
+        Assert.False(vm.SavePathCommand.CanExecute(null));
+        Assert.True(vm.IsDirty);
+        Assert.Equal(PathScope.User, vm.SelectedScope);
+        Assert.Equal(@"C:\Draft", vm.Entries[1].Value);
+        Assert.Empty(store.Writes);
+    }
+
+    [Fact]
+    public async Task DeleteBackup_OnlyRemovesItAfterPersistence()
+    {
+        var (vm, store, _, file) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.Entries[1].Value = @"C:\Next";
+        await vm.SavePathCommand.ExecuteAsync(null);
+        var backup = Assert.Single(vm.Backups);
+        Directory.CreateDirectory(file + ".tmp");
+        await vm.DeleteBackupCommand.ExecuteAsync(backup);
+        Assert.Same(backup, Assert.Single(vm.Backups));
+        Assert.Equal(StatusKind.Warning, _status.Kind);
+        Directory.Delete(file + ".tmp");
+        await vm.DeleteBackupCommand.ExecuteAsync(backup);
+        Assert.Empty(vm.Backups);
+        Assert.Single(store.Writes);
+        var saved = await new JsonStorageService(new NullLogger()).LoadAsync(file, () => new PathEditorSettings());
+        Assert.Empty(saved.Backups);
+    }
+
+    [Fact]
+    public async Task Save_ValidatesInlineEditsAndRequiresExplicitConfirmationToClear()
+    {
+        var (vm, store, confirm, _) = CreateViewModel();
+        await vm.InitializeAsync();
+        vm.Entries[0].Value = "\"unbalanced";
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.Equal(0, confirm.Calls);
+        Assert.Empty(store.Writes);
+        vm.RemoveSelectedEntryCommand.Execute(null);
+        vm.RemoveSelectedEntryCommand.Execute(null);
+        Assert.Empty(vm.Entries);
+        confirm.Answer = false;
+        await vm.SavePathCommand.ExecuteAsync(null);
+        Assert.True(confirm.Destructive);
+        Assert.Empty(store.Writes);
+        Assert.True(vm.IsDirty);
     }
 
     [Fact]
@@ -340,18 +566,19 @@ public sealed class PathEditorTests
     }
 
     [Fact]
-    public void AddBackup_SkipsIdenticalConsecutiveValuesAndCapsHistory()
+    public void WithBackup_SkipsIdenticalConsecutiveValuesAndCapsHistory()
     {
-        var (vm, _, _, _) = CreateViewModel();
-        vm.AddBackup(PathScope.User, "A");
-        vm.AddBackup(PathScope.User, "A");
-        vm.AddBackup(PathScope.Machine, "A");
-        Assert.Equal(2, vm.Backups.Count);
-        Assert.Equal(PathScope.Machine, vm.Backups[0].Scope);
+        var now = DateTime.Now;
+        var history = PathLogic.WithBackup([], PathScope.User, "A", now);
+        history = PathLogic.WithBackup(history, PathScope.User, "A", now);
+        history = PathLogic.WithBackup(history, PathScope.Machine, "A", now);
+        Assert.Equal(2, history.Count);
+        Assert.Equal(PathScope.Machine, history[0].Scope);
 
-        for (var i = 0; i < 40; i++) vm.AddBackup(PathScope.User, $"value {i}");
-        Assert.Equal(PathLogic.MaxBackups, vm.Backups.Count);
-        Assert.Equal("value 39", vm.Backups[0].Value);
+        for (var i = 0; i < 40; i++)
+            history = PathLogic.WithBackup(history, PathScope.User, $"value {i}", now);
+        Assert.Equal(PathLogic.MaxBackups, history.Count);
+        Assert.Equal("value 39", history[0].Value);
     }
 
     [Fact]

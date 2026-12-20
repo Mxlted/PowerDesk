@@ -29,10 +29,9 @@ public sealed partial class PathEditorViewModel : ObservableObject
     private readonly IConfirmationService _confirm;
     private readonly IPathStore _store;
     private readonly string _settingsPath;
-    private PathEditorSettings _settings = new();
+    private (PathScope Scope, string Value)? _loadedPath;
     private bool _loading;
     private bool _suppressScopeHandler;
-    private bool _settingsDirty;
     private int _validationVersion;
 
     public ObservableCollection<PathEntry> Entries { get; } = new();
@@ -63,6 +62,7 @@ public sealed partial class PathEditorViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy))]
     [NotifyCanExecuteChangedFor(nameof(SavePathCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ValidateEntriesCommand))]
     private bool _isSaving;
 
     [ObservableProperty] private bool _isDirty;
@@ -110,26 +110,18 @@ public sealed partial class PathEditorViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
-        _settings = await _storage.LoadAsync(_settingsPath, () => new PathEditorSettings(),
+        var settings = await _storage.LoadAsync(_settingsPath, () => new PathEditorSettings(),
             s => s.Backups.All(b => b is not null && Enum.IsDefined(b.Scope)));
-        UiDispatcher.Invoke(() =>
-        {
-            Backups.Clear();
-            foreach (var backup in _settings.Backups.OrderByDescending(b => b.Timestamp)) Backups.Add(backup);
-            OnPropertyChanged(nameof(HasBackups));
-            LoadPathCore(announce: false);
-        });
-    }
-
-    public async Task ShutdownAsync()
-    {
-        if (_settingsDirty) await SaveSettingsAsync();
+        ReplaceBackups(settings.Backups.OrderByDescending(b => b.Timestamp));
+        LoadPathCore(announce: false);
     }
 
     partial void OnSelectedScopeChanged(PathScope oldValue, PathScope newValue)
     {
         if (_loading || _suppressScopeHandler) return;
-        if (IsDirty && !_confirm.Confirm($"Discard unsaved changes to the {oldValue} PATH and switch to {newValue}?", "Switch scope", destructive: true))
+        var canSwitch = !IsSaving && (!IsDirty ||
+            _confirm.Confirm($"Discard unsaved changes to the {oldValue} PATH and switch to {newValue}?", "Switch scope", destructive: true));
+        if (!canSwitch || !LoadPathCore())
         {
             // Revert after the binding finishes its own update, otherwise the ComboBox keeps the rejected value.
             Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
@@ -138,41 +130,50 @@ public sealed partial class PathEditorViewModel : ObservableObject
                 try { SelectedScope = oldValue; }
                 finally { _suppressScopeHandler = false; }
             }), DispatcherPriority.Background);
-            return;
         }
-        LoadPathCore();
     }
 
     [RelayCommand]
     private void LoadPath()
     {
+        if (IsSaving) return;
         if (IsDirty && !_confirm.Confirm($"Discard unsaved changes and reload the {SelectedScope} PATH?", "Reload PATH", destructive: true))
             return;
         LoadPathCore();
     }
 
     /// <param name="announce">False for the startup load, which must not take over the shared status bar.</param>
-    private void LoadPathCore(bool announce = true)
+    private bool LoadPathCore(bool announce = true)
     {
         try
         {
             _loading = true;
             var value = _store.Read(SelectedScope);
             ReplaceEntries(PathLogic.Split(value));
+            _loadedPath = (SelectedScope, value);
             LastLoaded = DateTime.Now;
             IsDirty = false;
             if (announce) _status.Set($"{SelectedScope} PATH loaded ({Entries.Count} entries).", StatusKind.Success);
         }
         catch (Exception ex)
         {
+            // Preserve a draft on failed reload. A failed switch reverts the scope instead.
+            if (_loadedPath?.Scope == SelectedScope)
+            {
+                _loadedPath = null;
+                LastLoaded = null;
+            }
             _log.Error("Load PATH", ex);
             _status.Set($"Could not load {SelectedScope} PATH: {ex.Message}", StatusKind.Error);
+            return false;
         }
         finally
         {
             _loading = false;
+            SavePathCommand.NotifyCanExecuteChanged();
         }
-        _ = ValidateEntriesAsync();
+        _ = ValidateCoreAsync(announce: false);
+        return true;
     }
 
     private bool CanAddEntry() => !string.IsNullOrWhiteSpace(NewEntry);
@@ -200,6 +201,7 @@ public sealed partial class PathEditorViewModel : ObservableObject
     /// </summary>
     public int AddEntriesFromDrop(IEnumerable<string>? paths)
     {
+        if (IsSaving) return 0;
         var (folders, ignored) = PathLogic.ResolveDropFolders(paths, System.IO.Directory.Exists, System.IO.File.Exists);
         if (folders.Count == 0)
         {
@@ -308,17 +310,20 @@ public sealed partial class PathEditorViewModel : ObservableObject
         RefreshEntryCommands();
     }
 
-    private bool CanValidate() => !IsValidating;
+    private bool CanValidate() => !IsValidating && !IsSaving;
+
+    [RelayCommand(CanExecute = nameof(CanValidate))]
+    private Task ValidateEntriesAsync() => ValidateCoreAsync(announce: true);
 
     /// <summary>
     /// Checks every entry's folder off the UI thread. Results are written back to the exact
     /// PathEntry objects that were snapshotted, so edits made while the check runs cannot
     /// mis-align rows; a newer validation supersedes an older one.
     /// </summary>
-    [RelayCommand(CanExecute = nameof(CanValidate))]
-    private async Task ValidateEntriesAsync()
+    private async Task ValidateCoreAsync(bool announce)
     {
         var version = ++_validationVersion;
+        var priorMessage = _status.Message;
         ValidateDuplicates();
         var snapshot = Entries.Select(e => (Entry: e, Value: e.Value)).ToList();
         IsValidating = true;
@@ -338,12 +343,14 @@ public sealed partial class PathEditorViewModel : ObservableObject
                 }
                 RaiseCounts();
             });
-            _status.Set($"Validated {snapshot.Count} entries: {MissingCount} missing, {DuplicateCount} duplicate.", StatusKind.Info);
+            if (announce && !IsSaving && _status.Message == priorMessage)
+                _status.Set($"Validated {snapshot.Count} entries. {MissingCount} missing, {DuplicateCount} duplicate.");
         }
         catch (Exception ex)
         {
             _log.Error("Validate PATH entries", ex);
-            _status.Set($"Validation failed: {ex.Message}", StatusKind.Error);
+            if (announce && version == _validationVersion && _status.Message == priorMessage)
+                _status.Set($"Validation failed. {ex.Message}", StatusKind.Error);
         }
         finally
         {
@@ -371,33 +378,72 @@ public sealed partial class PathEditorViewModel : ObservableObject
         }
     }
 
-    private bool CanSave() => !IsSaving && (SelectedScope == PathScope.User || IsAdmin);
+    private bool CanSave() => !IsSaving && _loadedPath?.Scope == SelectedScope && (SelectedScope == PathScope.User || IsAdmin);
 
     [RelayCommand(CanExecute = nameof(CanSave))]
     private async Task SavePathAsync()
     {
+        if (IsSaving) return;
         if (SelectedScope == PathScope.Machine && !IsAdmin)
         {
             _status.Set("Administrator privileges are required to save the Machine PATH.", StatusKind.Warning);
             return;
         }
-        var scope = SelectedScope;
+        if (_loadedPath is not { } loaded || loaded.Scope != SelectedScope)
+        {
+            _status.Set("Reload this PATH before saving.", StatusKind.Warning);
+            return;
+        }
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            if (PathLogic.ValidateNewEntry(Entries[i].Value) is not { } problem) continue;
+            SelectedEntry = Entries[i];
+            _status.Set($"Entry {i + 1} needs attention. {problem}", StatusKind.Warning);
+            return;
+        }
+        var scope = loaded.Scope;
         var raw = RawPath;
-        var summary = $"Save {Entries.Count} entries to the {scope} PATH? A backup of the current value is kept.";
-        if (!_confirm.Confirm(summary, "Save PATH", destructive: scope == PathScope.Machine))
+        var count = Entries.Count;
+        if (!IsDirty || raw == loaded.Value)
+        {
+            IsDirty = false;
+            _status.Set("There are no PATH changes to save.");
+            return;
+        }
+        var summary = count == 0
+            ? $"Clear every entry from the {scope} PATH? Programs may stop working. PowerDesk will save a backup first."
+            : $"Save {count} entries to the {scope} PATH? PowerDesk will save a backup first.";
+        if (!_confirm.Confirm(summary, "Save PATH", destructive: count == 0 || scope == PathScope.Machine))
             return;
 
+        var conflict = $"The {scope} PATH changed outside PowerDesk. Your edits are still here. Copy them before reloading.";
         IsSaving = true;
         try
         {
             var current = await Task.Run(() => _store.Read(scope));
-            AddBackup(scope, current);
-            await Task.Run(() => _store.Write(scope, raw));
-            IsDirty = false;
+            if (current != loaded.Value)
+            {
+                _status.Set(conflict, StatusKind.Warning);
+                return;
+            }
+            var history = PathLogic.WithBackup(Backups, scope, current, DateTime.Now);
+            if (!await SaveBackupsAsync(history))
+            {
+                _status.Set($"Backup failed. The {scope} PATH was left unchanged.", StatusKind.Error);
+                return;
+            }
+            if (!await Task.Run(() => _store.TryWrite(scope, current, raw)))
+            {
+                _status.Set(conflict, StatusKind.Warning);
+                return;
+            }
+            _loadedPath = (scope, raw);
+            IsDirty = RawPath != raw;
             LastLoaded = DateTime.Now;
-            _recent.Add("PathEditor", $"Saved {scope} PATH with {Entries.Count} entries.");
-            _status.Set($"{scope} PATH saved. New console windows will pick it up; running programs keep their old PATH.", StatusKind.Success);
-            await SaveSettingsAsync();
+            _recent.Add("PathEditor", $"Saved {scope} PATH with {count} entries.");
+            _status.Set(IsDirty
+                ? $"{scope} PATH saved. Newer edits are still unsaved."
+                : $"{scope} PATH saved. Open a new console to use it.", StatusKind.Success);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
         {
@@ -419,14 +465,24 @@ public sealed partial class PathEditorViewModel : ObservableObject
     [RelayCommand]
     private void RestoreBackup(PathBackup? backup)
     {
-        if (backup is null) return;
+        if (backup is null || IsSaving) return;
         if (IsDirty && !_confirm.Confirm("Discard unsaved changes and load this backup into the editor?", "Restore backup", destructive: true))
             return;
         try
         {
+            var current = _store.Read(backup.Scope);
             _loading = true;
             SelectedScope = backup.Scope;
             ReplaceEntries(PathLogic.Split(backup.Value));
+            _loadedPath = (backup.Scope, current);
+            LastLoaded = DateTime.Now;
+            SavePathCommand.NotifyCanExecuteChanged();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Read PATH before restoring a backup", ex);
+            _status.Set($"Could not read the current {backup.Scope} PATH. Your edits are unchanged.", StatusKind.Error);
+            return;
         }
         finally
         {
@@ -434,20 +490,24 @@ public sealed partial class PathEditorViewModel : ObservableObject
         }
         IsDirty = true;
         _status.Set($"Loaded the {backup.Scope} PATH backup from {backup.TimestampLabel}. Review the entries and press Save to apply it.", StatusKind.Info);
-        _ = ValidateEntriesAsync();
+        _ = ValidateCoreAsync(announce: false);
     }
 
     [RelayCommand]
     private async Task DeleteBackupAsync(PathBackup? backup)
     {
-        if (backup is null) return;
+        if (backup is null || IsSaving || !Backups.Contains(backup)) return;
         if (!_confirm.Confirm($"Delete the {backup.Scope} PATH backup from {backup.TimestampLabel}?", "Delete backup", destructive: true))
             return;
-        Backups.Remove(backup);
-        OnPropertyChanged(nameof(HasBackups));
-        _settingsDirty = true;
-        await SaveSettingsAsync();
-        _status.Set("Backup deleted.", StatusKind.Info);
+        IsSaving = true;
+        try
+        {
+            if (await SaveBackupsAsync(Backups.Where(b => b != backup).ToList()))
+                _status.Set("Backup deleted.");
+            else
+                _status.Set("Could not delete the backup. It is still in the list.", StatusKind.Warning);
+        }
+        finally { IsSaving = false; }
     }
 
     [RelayCommand]
@@ -462,22 +522,18 @@ public sealed partial class PathEditorViewModel : ObservableObject
     [RelayCommand]
     private void RelaunchAsAdmin() => _permissions.RequestElevation(_status);
 
-    /// <summary>Records the pre-save value unless it is identical to the newest backup for that scope.</summary>
-    internal void AddBackup(PathScope scope, string value)
+    private void ReplaceBackups(IEnumerable<PathBackup> history)
     {
-        var latest = Backups.FirstOrDefault(b => b.Scope == scope);
-        if (latest is not null && string.Equals(latest.Value, value, StringComparison.Ordinal)) return;
-        Backups.Insert(0, new PathBackup { Scope = scope, Value = value, Timestamp = DateTime.Now });
-        while (Backups.Count > PathLogic.MaxBackups) Backups.RemoveAt(Backups.Count - 1);
-        _settingsDirty = true;
+        Backups.Clear();
+        foreach (var backup in history) Backups.Add(backup);
         OnPropertyChanged(nameof(HasBackups));
     }
 
-    private async Task SaveSettingsAsync()
+    private async Task<bool> SaveBackupsAsync(List<PathBackup> history)
     {
-        _settings.Backups = Backups.ToList();
-        if (await _storage.SaveAsync(_settingsPath, _settings)) _settingsDirty = false;
-        else _status.Set("PathEditor settings could not be saved.", StatusKind.Warning);
+        if (!await _storage.SaveAsync(_settingsPath, new PathEditorSettings { Backups = history })) return false;
+        ReplaceBackups(history);
+        return true;
     }
 
     private void MarkDirty()

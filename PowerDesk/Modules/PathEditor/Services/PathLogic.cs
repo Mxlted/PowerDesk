@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using PowerDesk.Modules.PathEditor.Models;
 
 namespace PowerDesk.Modules.PathEditor.Services;
 
@@ -13,6 +14,15 @@ internal static class PathLogic
 {
     public const char Separator = ';';
     public const int MaxBackups = 20;
+
+    /// <summary>Prepare a bounded history without changing the displayed backups until it is saved.</summary>
+    public static List<PathBackup> WithBackup(IEnumerable<PathBackup> history, PathScope scope, string value, DateTime now)
+    {
+        var latest = history.FirstOrDefault(b => b.Scope == scope);
+        if (latest?.Value != value)
+            history = history.Prepend(new PathBackup { Scope = scope, Value = value, Timestamp = now });
+        return history.Take(MaxBackups).ToList();
+    }
 
     /// <summary>
     /// Splits a PATH value on ';' while honouring double-quoted segments, so
