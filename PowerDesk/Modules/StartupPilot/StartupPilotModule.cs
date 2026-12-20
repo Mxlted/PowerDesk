@@ -17,7 +17,8 @@ public sealed class StartupPilotModule(
     RecentActionsService recent,
     IconService icons,
     PermissionService permissions,
-    IConfirmationService confirm) : IPowerDeskModule
+    IConfirmationService confirm,
+    Func<Task<bool>> refreshRegistration) : IPowerDeskModule
 {
     public string Id => "StartupPilot";
     public string DisplayName => "StartupPilot";
@@ -28,7 +29,7 @@ public sealed class StartupPilotModule(
     public string IconGeometry => "F1 M 12,2 L 5,12 H 10 V 22 L 19,10 H 13 Z";
     public bool RequiresAdminForFullControl => true;
 
-    public StartupPilotViewModel ViewModel { get; } = new(log, storage, status, recent, icons, permissions, confirm);
+    public StartupPilotViewModel ViewModel { get; } = new(log, storage, status, recent, icons, permissions, confirm, refreshRegistration);
 
     public UserControl CreateView() => new StartupPilotView(ViewModel);
 

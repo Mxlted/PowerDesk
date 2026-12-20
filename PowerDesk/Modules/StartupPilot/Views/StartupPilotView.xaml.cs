@@ -40,14 +40,10 @@ public partial class StartupPilotView : UserControl
     private void Root_PreviewDrop(object sender, DragEventArgs e)
         => FileDrop.OnDrop(e, paths => Run(_vm.AddStartupEntriesAsync(paths)));
 
-    private void EnableToggle_Click(object sender, RoutedEventArgs e)
+    private void EnableToggle_Requested(object? sender, EventArgs e)
     {
-        if (sender is System.Windows.Controls.CheckBox cb && cb.DataContext is StartupItem item)
-        {
-            // Revert the optimistic UI flip; the VM owns the truth.
-            cb.IsChecked = item.Enabled;
+        if (sender is FrameworkElement { DataContext: StartupItem item })
             Run(_vm.ToggleItemAsync(item));
-        }
     }
 
     private void ToggleMenu_Click(object sender, RoutedEventArgs e) => Run(_vm.ToggleItemAsync(_vm.SelectedItem));

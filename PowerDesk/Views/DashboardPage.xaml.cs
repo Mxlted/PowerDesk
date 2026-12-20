@@ -71,8 +71,11 @@ public partial class DashboardPage : UserControl
             }
             if (app.StartupPilotModule is { } sp)
             {
-                StatStartup.Text = sp.ViewModel?.StartupEntryCount.ToString() ?? "—";
-                StatOrphans.Text = sp.ViewModel?.OrphanCount.ToString() ?? "—";
+                var pilot = sp.ViewModel;
+                var complete = pilot.HasScan && pilot.ScanWarning is null;
+                StatStartup.Text = complete ? pilot.StartupEntryCount.ToString() : "—";
+                StatOrphans.Text = complete ? pilot.OrphanCount.ToString() : "—";
+                StatStartup.ToolTip = StatOrphans.ToolTip = pilot.ScanWarning;
             }
         }
         catch { /* dashboard is best-effort */ }

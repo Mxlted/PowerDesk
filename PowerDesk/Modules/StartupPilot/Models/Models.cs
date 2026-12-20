@@ -17,8 +17,9 @@ public sealed partial class StartupItem : ObservableObject
     public StartupSource Source { get; init; }
     public string Scope { get; init; } = string.Empty; // e.g. HKCU, HKLM, AllUsers, PerUser
     public string Name { get; init; } = string.Empty;
-    public string CommandLine { get; init; } = string.Empty;
-    public string TargetPath { get; init; } = string.Empty;
+    [ObservableProperty] private string _commandLine = string.Empty;
+    internal string SourceVersion { get; init; } = string.Empty;
+    [ObservableProperty] private string _targetPath = string.Empty;
     // Publisher/Description are not init-only: the scanner backfills them from FileVersionInfo
     // after the item is constructed if the source didn't already provide them.
     public string Publisher { get; set; } = string.Empty;
@@ -26,7 +27,7 @@ public sealed partial class StartupItem : ObservableObject
     public bool RequiresAdmin { get; init; }
 
     /// <summary>Source-specific opaque locator (registry key path, .lnk path, task path, service name).</summary>
-    public string Locator { get; set; } = string.Empty;
+    [ObservableProperty] private string _locator = string.Empty;
 
     [ObservableProperty] private bool _enabled;
     [ObservableProperty] private StartupImpact _impact;
@@ -56,14 +57,7 @@ public sealed partial class StartupItem : ObservableObject
         OnPropertyChanged(nameof(StatusLabel));
     }
 
-    public string SourceLabel => Source switch
-    {
-        StartupSource.Registry      => "Registry",
-        StartupSource.StartupFolder => "Startup Folder",
-        StartupSource.TaskScheduler => "Task Scheduler",
-        StartupSource.Service       => "Service",
-        _ => Source.ToString(),
-    };
+    public string SourceLabel => Services.StartupPilotLogic.SourceLabel(Source);
 
     public string ImpactLabel => Impact switch
     {
@@ -86,7 +80,12 @@ public sealed class StartupHistoryEntry
     public string ItemLocator { get; set; } = string.Empty;
     public string Scope { get; set; } = string.Empty;
 
-    public string Action => OldServiceStartupType.HasValue && NewServiceStartupType.HasValue
+    public string? TargetFingerprint { get; set; }
+    public bool IsUndo { get; set; }
+    public bool Undone { get; set; }
+
+    public string Action => (IsUndo ? "Undo · " : "") + ChangeLabel;
+    private string ChangeLabel => OldServiceStartupType.HasValue && NewServiceStartupType.HasValue
         ? $"{OldServiceStartupType.Value} → {NewServiceStartupType.Value}"
         : OldEnabled == NewEnabled
         ? "—"

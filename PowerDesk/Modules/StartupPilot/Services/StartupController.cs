@@ -8,12 +8,66 @@ using PowerDesk.Modules.StartupPilot.Models;
 
 namespace PowerDesk.Modules.StartupPilot.Services;
 
-public sealed class StartupActionResult
+internal sealed record StartupActionResult
 {
     public bool Success { get; init; }
     public string Message { get; init; } = string.Empty;
     public bool NeedsElevation { get; init; }
     public string? UpdatedLocator { get; init; }
+    public StartupItem? VerifiedItem { get; init; }
+    public bool RequiresRescan { get; init; }
+}
+
+internal interface IStartupSystem
+{
+    StartupItem? ReadCurrent(StartupItem item, string locator);
+    StartupActionResult Toggle(StartupItem item, bool enable);
+    StartupActionResult SetServiceStartupType(StartupItem item, ServiceStartupType startupType);
+    StartupActionResult AddStartupFolderEntry(string targetPath, bool allUsers);
+}
+
+/// <summary>All changes, including bulk and undo, use the same precondition and readback.</summary>
+internal sealed class StartupController(ILogger log, IStartupSystem system)
+{
+    public StartupActionResult Change(StartupItem item, bool enabled, ServiceStartupType? mode)
+    {
+        var service = item.Source == StartupSource.Service;
+        if (service != mode.HasValue ||
+            (service && (!StartupPilotLogic.IsServiceMode(mode) || enabled != (mode == ServiceStartupType.Automatic))))
+            return new() { Message = "Invalid startup type." };
+        if (service ? item.ServiceStartupType == mode : item.Enabled == enabled)
+            return new() { Message = "The item already has the requested state." };
+
+        var current = Read(item, item.Locator);
+        if (current is null || !StartupPilotLogic.SameTarget(item, current, item.Locator) ||
+            current.Enabled != item.Enabled || current.ServiceStartupType != item.ServiceStartupType)
+            return new() { RequiresRescan = true, Message = "The item changed or could not be read. Rescan before trying again." };
+
+        var result = service
+            ? system.SetServiceStartupType(current, mode!.Value)
+            : system.Toggle(current, enabled);
+        if (!result.Success) return result;
+
+        var locator = result.UpdatedLocator ?? item.Locator;
+        var verified = Read(item, locator);
+        if (verified is null || !StartupPilotLogic.SameTarget(item, verified, locator) ||
+            verified.Enabled != enabled || service && verified.ServiceStartupType != mode)
+            return new() { RequiresRescan = true, Message = "Could not verify the change. Rescan to check the current state." };
+        return result with { VerifiedItem = verified };
+    }
+
+    private StartupItem? Read(StartupItem item, string locator)
+    {
+        try { return system.ReadCurrent(item, locator); }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not verify '{item.Name}': {ex.Message}");
+            return null;
+        }
+    }
+
+    public StartupActionResult AddStartupFolderEntry(string path) =>
+        system.AddStartupFolderEntry(path, allUsers: false);
 }
 
 /// <summary>
@@ -22,11 +76,9 @@ public sealed class StartupActionResult
 /// AutorunsDisabled sub-key (Autoruns convention), tasks toggled through the Task Scheduler API and
 /// services flipped between Automatic, Manual and Disabled via sc.exe.
 /// </summary>
-public sealed class StartupController
+internal sealed class WindowsStartupSystem(ILogger log) : IStartupSystem
 {
-    private readonly ILogger _log;
-
-    public StartupController(ILogger log) => _log = log;
+    public StartupItem? ReadCurrent(StartupItem item, string locator) => StartupScanner.ReadCurrent(item, locator);
 
     private static StartupActionResult Fail(string message) => new() { Success = false, Message = message };
     private static StartupActionResult Elevate(string message) => new() { Success = false, NeedsElevation = true, Message = message };
@@ -34,8 +86,6 @@ public sealed class StartupController
 
     public StartupActionResult Toggle(StartupItem item, bool enable)
     {
-        if (item.Enabled == enable)
-            return Ok("No change.");
         try
         {
             return item.Source switch
@@ -43,7 +93,6 @@ public sealed class StartupController
                 StartupSource.Registry      => ToggleRegistry(item, enable),
                 StartupSource.StartupFolder => ToggleStartupFolder(item, enable),
                 StartupSource.TaskScheduler => ToggleTask(item, enable),
-                StartupSource.Service       => SetServiceStartupType(item, enable ? ServiceStartupType.Automatic : ServiceStartupType.Disabled),
                 _ => Fail("Unknown source."),
             };
         }
@@ -57,7 +106,7 @@ public sealed class StartupController
         }
         catch (Exception ex)
         {
-            _log.Error($"Toggle '{item.Name}'", ex);
+            log.Error($"Toggle '{item.Name}'", ex);
             return Fail(ex.Message);
         }
     }
@@ -203,7 +252,15 @@ public sealed class StartupController
 
             var hive = allUsers ? RegistryHive.LocalMachine : RegistryHive.CurrentUser;
             try { WriteStartupApprovedState(hive, "StartupFolder", fileName, enable: true); }
-            catch (Exception ex) { _log.Warn($"StartupApproved for '{fileName}': {ex.Message}"); }
+            catch (Exception ex)
+            {
+                log.Warn($"StartupApproved for '{fileName}': {ex.Message}");
+                return new()
+                {
+                    UpdatedLocator = dest, RequiresRescan = true,
+                    Message = "The file was added, but Windows startup approval could not be set."
+                };
+            }
 
             var scope = allUsers ? "all-users" : "your";
             return Ok($"Added '{Path.GetFileNameWithoutExtension(fileName)}' to {scope} Startup folder.", dest);
@@ -214,7 +271,7 @@ public sealed class StartupController
         }
         catch (Exception ex)
         {
-            _log.Error($"Add startup entry '{targetPath}'", ex);
+            log.Error($"Add startup entry '{targetPath}'", ex);
             return Fail(ex.Message);
         }
     }
@@ -334,7 +391,7 @@ public sealed class StartupController
         }
         catch (Exception ex)
         {
-            _log.Error("sc.exe", ex);
+            log.Error("sc.exe", ex);
             return Fail(ex.Message);
         }
     }

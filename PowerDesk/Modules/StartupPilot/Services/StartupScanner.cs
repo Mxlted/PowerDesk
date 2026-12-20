@@ -14,6 +14,31 @@ using ScheduledTask = Microsoft.Win32.TaskScheduler.Task;
 
 namespace PowerDesk.Modules.StartupPilot.Services;
 
+internal sealed class StartupScanResult(ILogger log)
+{
+    public List<StartupItem> Items { get; } = new(128);
+    public HashSet<StartupSource> FailedSources { get; } = new();
+
+    public void SafeAdd(StartupSource source, Func<IEnumerable<StartupItem>> read)
+    {
+        try { Items.AddRange(read()); }
+        catch (Exception ex) { Failed(source, ex); }
+    }
+
+    // An unreadable individual item need not prevent reading the next one.
+    public StartupItem? TryRead(StartupSource source, Func<StartupItem?> read)
+    {
+        try { return read(); }
+        catch (Exception ex) { Failed(source, ex); return null; }
+    }
+
+    private void Failed(StartupSource source, Exception ex)
+    {
+        FailedSources.Add(source);
+        log.Warn($"Startup scan ({source}): {ex.Message}");
+    }
+}
+
 /// <summary>
 /// Enumerates every Windows-recognised autorun location and returns a unified list of <see cref="StartupItem"/>.
 /// Each enumeration is defensive: a failure in one source never poisons the others.
@@ -29,27 +54,27 @@ public sealed class StartupScanner
         _icons = icons;
     }
 
-    public Task<List<StartupItem>> ScanAsync(bool includeMicrosoft) =>
+    internal Task<StartupScanResult> ScanAsync(bool includeMicrosoft) =>
         Task.Run(() => Scan(includeMicrosoft));
 
-    private List<StartupItem> Scan(bool includeMicrosoft)
+    private StartupScanResult Scan(bool includeMicrosoft)
     {
-        var items = new List<StartupItem>(128);
-
-        SafeAdd(items, () => ScanRegistry(includeMicrosoft));
-        SafeAdd(items, () => ScanStartupFolders(includeMicrosoft));
-        SafeAdd(items, () => ScanTaskScheduler(includeMicrosoft));
-        SafeAdd(items, () => ScanServices(includeMicrosoft));
-
-        // Decorate with publisher/description/impact/orphan once everything is collected.
-        foreach (var i in items) Decorate(i);
-        return items;
-    }
-
-    private void SafeAdd(List<StartupItem> items, Func<IEnumerable<StartupItem>> source)
-    {
-        try { items.AddRange(source()); }
-        catch (Exception ex) { _log.Error("Startup scan source failed", ex); }
+        var scan = new StartupScanResult(_log);
+        foreach (var (hive, path, scope) in RegistryKeys)
+        {
+            scan.SafeAdd(StartupSource.Registry, () => ScanRegistryKey(scan, hive, path, scope, includeMicrosoft));
+            scan.SafeAdd(StartupSource.Registry, () => ScanRegistryKey(scan, hive,
+                StartupPilotLogic.AutorunsDisabledKeyFor(path), scope, includeMicrosoft));
+        }
+        foreach (var (folder, scope, admin) in StartupFolders)
+        {
+            scan.SafeAdd(StartupSource.StartupFolder, () => ScanStartupFolder(scan, folder, scope, admin, includeMicrosoft, disabled: false));
+            scan.SafeAdd(StartupSource.StartupFolder, () => ScanStartupFolder(scan, folder, scope, admin, includeMicrosoft, disabled: true));
+        }
+        scan.SafeAdd(StartupSource.TaskScheduler, () => ScanTaskScheduler(scan, includeMicrosoft));
+        scan.SafeAdd(StartupSource.Service, () => ScanServices(scan, includeMicrosoft));
+        foreach (var item in scan.Items) Decorate(item);
+        return scan;
     }
 
     private static RegistryKey OpenBase(RegistryHive hive) =>
@@ -69,177 +94,119 @@ public sealed class StartupScanner
         (RegistryHive.LocalMachine, StartupPilotLogic.RunOnce32Key, "HKLM\\RunOnce (Wow64)"),
     };
 
-    private IEnumerable<StartupItem> ScanRegistry(bool includeMicrosoft)
-    {
-        foreach (var (hive, path, scope) in RegistryKeys)
-        {
-            foreach (var item in ScanRegistryKey(hive, path, scope, includeMicrosoft, parkedAsDisabled: false))
-                yield return item;
-            // Values parked under <key>\AutorunsDisabled (Autoruns convention, also used by our controller
-            // for keys without StartupApproved support) are disabled entries.
-            foreach (var item in ScanRegistryKey(hive, StartupPilotLogic.AutorunsDisabledKeyFor(path), scope, includeMicrosoft, parkedAsDisabled: true))
-                yield return item;
-        }
-    }
-
-    private IEnumerable<StartupItem> ScanRegistryKey(RegistryHive hive, string path, string scope, bool includeMicrosoft, bool parkedAsDisabled)
+    private static IEnumerable<StartupItem> ScanRegistryKey(StartupScanResult scan, RegistryHive hive,
+        string path, string scope, bool includeMicrosoft)
     {
         using var baseKey = OpenBase(hive);
         using var key = baseKey.OpenSubKey(path, writable: false);
         if (key is null) yield break;
 
-        var approvedSubkey = parkedAsDisabled ? null : StartupPilotLogic.StartupApprovedSubkeyForRegistryPath(path);
         foreach (var name in key.GetValueNames())
         {
-            if (string.IsNullOrEmpty(name)) continue; // the (Default) value is never executed
-            string cmd;
-            try { cmd = key.GetValue(name)?.ToString() ?? string.Empty; }
-            catch (Exception ex) { _log.Warn($"Registry value '{path}\\{name}': {ex.Message}"); continue; }
-
-            // Windows runs every value in a Run key regardless of its name; the only state it honours is
-            // StartupApproved (Task Manager). A leading '!' in RunOnce means "wait for completion", not disabled.
-            bool enabled = !parkedAsDisabled;
-            if (approvedSubkey is not null)
-            {
-                var approved = ReadStartupApprovedState(hive, approvedSubkey, name);
-                if (approved.HasValue) enabled = approved.Value;
-            }
-
-            if (!includeMicrosoft && StartupPilotLogic.LooksLikeMicrosoft(cmd, name)) continue;
-
-            yield return new StartupItem
-            {
-                Source = StartupSource.Registry,
-                Scope = scope,
-                Name = name,
-                CommandLine = cmd,
-                TargetPath = ExtractExecutablePath(cmd),
-                Enabled = enabled,
-                Locator = StartupPilotLogic.FormatRegistryLocator(hive, path, name),
-                RequiresAdmin = hive == RegistryHive.LocalMachine,
-            };
+            if (name.Length == 0) continue;
+            var item = scan.TryRead(StartupSource.Registry, () => ReadRegistryItem(key, hive, path, scope, name));
+            if (item is not null && (includeMicrosoft || !StartupPilotLogic.LooksLikeMicrosoft(item.CommandLine, name)))
+                yield return item;
         }
+    }
+
+    private static StartupItem ReadRegistryItem(RegistryKey key, RegistryHive hive, string path, string scope, string name)
+    {
+        var raw = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string
+            ?? throw new IOException($"Could not read startup command '{name}'.");
+        var kind = key.GetValueKind(name);
+        var command = kind == RegistryValueKind.ExpandString ? Environment.ExpandEnvironmentVariables(raw) : raw;
+        var approved = StartupPilotLogic.StartupApprovedSubkeyForRegistryPath(path);
+        return new StartupItem
+        {
+            Source = StartupSource.Registry,
+            Scope = scope,
+            Name = name,
+            CommandLine = command,
+            SourceVersion = $"{kind}|{raw}",
+            TargetPath = ExtractExecutablePath(command),
+            Enabled = !StartupPilotLogic.IsAutorunsDisabledKey(path) &&
+                (approved is null || ReadStartupApprovedState(hive, approved, name)),
+            Locator = StartupPilotLogic.FormatRegistryLocator(hive, path, name),
+            RequiresAdmin = hive == RegistryHive.LocalMachine,
+        };
     }
 
     // ---------- Startup folders ----------
 
-    private IEnumerable<StartupItem> ScanStartupFolders(bool includeMicrosoft)
+    private static readonly (Environment.SpecialFolder Folder, string Scope, bool Admin)[] StartupFolders =
     {
-        var perUser = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-        var allUsers = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup);
+        (Environment.SpecialFolder.Startup, "Startup (User)", false),
+        (Environment.SpecialFolder.CommonStartup, "Startup (All Users)", true),
+    };
 
-        foreach (var (folder, scope, admin) in new[] { (perUser, "Startup (User)", false), (allUsers, "Startup (All Users)", true) })
-        {
-            if (string.IsNullOrWhiteSpace(folder)) continue;
-            foreach (var item in ScanStartupFolder(folder, scope, admin, includeMicrosoft, isDisabled: false))
-                yield return item;
-            var disabledDir = Path.Combine(folder, "Disabled");
-            if (Directory.Exists(disabledDir))
-                foreach (var item in ScanStartupFolder(disabledDir, scope, admin, includeMicrosoft, isDisabled: true))
-                    yield return item;
-        }
-    }
-
-    private IEnumerable<StartupItem> ScanStartupFolder(string folder, string scope, bool admin, bool includeMicrosoft, bool isDisabled)
+    private static IEnumerable<StartupItem> ScanStartupFolder(StartupScanResult scan, Environment.SpecialFolder folder,
+        string scope, bool admin, bool includeMicrosoft, bool disabled)
     {
-        if (!Directory.Exists(folder)) yield break;
-        List<string> files;
-        try { files = Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly).ToList(); }
-        catch (Exception ex) { _log.Warn($"Startup folder enum: {folder}: {ex.Message}"); yield break; }
+        var path = Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
+        if (string.IsNullOrWhiteSpace(path)) throw new IOException($"Could not locate {scope}.");
+        if (disabled) path = Path.Combine(path, "Disabled");
+
+        string[] files;
+        try { files = Directory.GetFiles(path); }
+        catch (DirectoryNotFoundException) { yield break; } // The folder may not have been created yet.
 
         foreach (var file in files)
         {
-            var fileName = Path.GetFileName(file);
-            if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
-
-            // Explorer launches every file in the folder, not just shortcuts (.exe, .bat, .url, ... all run).
-            bool isShortcut = fileName.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
-            string command = isShortcut ? ResolveShortcut(file) : $"\"{file}\"";
-            string name = Path.GetFileNameWithoutExtension(file);
-            if (!includeMicrosoft && StartupPilotLogic.LooksLikeMicrosoft(command, name)) continue;
-
-            bool enabled = !isDisabled;
-            if (!isDisabled)
-            {
-                // Task Manager keys StartupApproved\StartupFolder by the file name including its extension.
-                var approvedHive = admin ? RegistryHive.LocalMachine : RegistryHive.CurrentUser;
-                var approved = ReadStartupApprovedState(approvedHive, "StartupFolder", fileName);
-                if (approved.HasValue) enabled = approved.Value;
-            }
-            yield return new StartupItem
-            {
-                Source = StartupSource.StartupFolder,
-                Scope = scope,
-                Name = name,
-                CommandLine = command,
-                TargetPath = ExtractExecutablePath(command),
-                Enabled = enabled,
-                Locator = file,
-                RequiresAdmin = admin,
-            };
+            if (Path.GetFileName(file).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
+            var item = scan.TryRead(StartupSource.StartupFolder, () => ReadStartupFile(file, scope, admin));
+            if (item is not null && (includeMicrosoft || !StartupPilotLogic.LooksLikeMicrosoft(item.CommandLine, item.Name)))
+                yield return item;
         }
     }
 
-    private string ResolveShortcut(string lnkPath)
+    private static StartupItem ReadStartupFile(string file, string scope, bool admin)
     {
-        try
+        var info = new FileInfo(file);
+        var version = $"{info.Length}|{info.LastWriteTimeUtc.Ticks}|{info.CreationTimeUtc.Ticks}";
+        var disabled = string.Equals(info.Directory?.Name, "Disabled", StringComparison.OrdinalIgnoreCase);
+        var command = info.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+            ? ResolveShortcut(file) : $"\"{file}\"";
+        return new StartupItem
         {
-            var t = Type.GetTypeFromProgID("WScript.Shell");
-            if (t is null) return string.Empty;
-            dynamic? shell = Activator.CreateInstance(t);
-            if (shell is null) return string.Empty;
-            dynamic shortcut = shell.CreateShortcut(lnkPath);
-            string target = shortcut.TargetPath ?? string.Empty;
-            string args = shortcut.Arguments ?? string.Empty;
-            return string.IsNullOrEmpty(args) ? target : $"\"{target}\" {args}";
-        }
-        catch (Exception ex)
-        {
-            _log.Warn($"Resolve shortcut '{lnkPath}': {ex.Message}");
-            return string.Empty;
-        }
+            Source = StartupSource.StartupFolder,
+            Scope = scope,
+            Name = Path.GetFileNameWithoutExtension(file),
+            CommandLine = command,
+            SourceVersion = version,
+            TargetPath = ExtractExecutablePath(command),
+            Enabled = !disabled && ReadStartupApprovedState(
+                admin ? RegistryHive.LocalMachine : RegistryHive.CurrentUser, "StartupFolder", info.Name),
+            Locator = file,
+            RequiresAdmin = admin,
+        };
+    }
+
+    private static string ResolveShortcut(string lnkPath)
+    {
+        var type = Type.GetTypeFromProgID("WScript.Shell")
+            ?? throw new InvalidOperationException("Windows Script Host is unavailable.");
+        dynamic shell = Activator.CreateInstance(type)
+            ?? throw new InvalidOperationException("Windows Script Host could not start.");
+        dynamic shortcut = shell.CreateShortcut(lnkPath);
+        string target = shortcut.TargetPath ?? string.Empty;
+        string args = shortcut.Arguments ?? string.Empty;
+        return string.IsNullOrEmpty(args) ? target : $"\"{target}\" {args}";
     }
 
     // ---------- Task Scheduler ----------
 
-    private IEnumerable<StartupItem> ScanTaskScheduler(bool includeMicrosoft)
+    private static IEnumerable<StartupItem> ScanTaskScheduler(StartupScanResult scan, bool includeMicrosoft)
     {
-        TaskService? ts = null;
-        try { ts = new TaskService(); }
-        catch (Exception ex) { _log.Warn($"TaskService init: {ex.Message}"); yield break; }
-        using (ts)
+        using var ts = new TaskService();
+        // AllTasks walks folders lazily. SafeAdd keeps earlier rows if MoveNext fails.
+        foreach (var task in ts.AllTasks)
         {
-            IEnumerator<ScheduledTask> e;
-            try { e = ts.AllTasks.GetEnumerator(); }
-            catch (Exception ex) { _log.Warn($"TaskService enum: {ex.Message}"); yield break; }
-
-            using (e)
-            {
-                while (true)
-                {
-                    ScheduledTask t;
-                    // AllTasks walks folders lazily; a folder the current user can't read throws from MoveNext,
-                    // which must not discard the tasks already collected.
-                    try
-                    {
-                        if (!e.MoveNext()) break;
-                        t = e.Current;
-                    }
-                    catch (Exception ex) { _log.Warn($"TaskService enum: {ex.Message}"); break; }
-
-                    StartupItem? item = null;
-                    try { item = BuildTaskItem(t, includeMicrosoft); }
-                    catch (Exception ex) { _log.Warn($"Task scan '{SafeTaskPath(t)}': {ex.Message}"); }
-                    finally { try { t.Dispose(); } catch { } }
-                    if (item is not null) yield return item;
-                }
-            }
+            StartupItem? item;
+            using (task)
+                item = scan.TryRead(StartupSource.TaskScheduler, () => BuildTaskItem(task, includeMicrosoft));
+            if (item is not null) yield return item;
         }
-    }
-
-    private static string SafeTaskPath(ScheduledTask t)
-    {
-        try { return t.Path; } catch { return "?"; }
     }
 
     private static StartupItem? BuildTaskItem(ScheduledTask t, bool includeMicrosoft)
@@ -258,7 +225,8 @@ public sealed class StartupScanner
                                   || path.Equals(@"\MicrosoftEdgeUpdate", StringComparison.OrdinalIgnoreCase)))
             return null;
 
-        var action = t.Definition.Actions.Count > 0 ? t.Definition.Actions[0] : null;
+        var actions = t.Definition.Actions;
+        var action = actions.Count > 0 ? actions[0] : null;
         var actionStr = action?.ToString() ?? string.Empty;
         string exe = string.Empty;
         if (action is ExecAction exec)
@@ -275,6 +243,8 @@ public sealed class StartupScanner
             Description = t.Definition.RegistrationInfo.Description ?? string.Empty,
             Publisher = t.Definition.RegistrationInfo.Author ?? string.Empty,
             CommandLine = actionStr,
+            // The grid shows the first action, but enabling the task runs all of them.
+            SourceVersion = string.Join("\0", actions.Select(a => a.ToString())),
             TargetPath = ExtractExecutablePath(exe.Length > 0 ? $"\"{exe}\"" : actionStr),
             Enabled = t.Enabled,
             Locator = path,
@@ -284,48 +254,70 @@ public sealed class StartupScanner
 
     // ---------- Services ----------
 
-    private IEnumerable<StartupItem> ScanServices(bool includeMicrosoft)
+    private static IEnumerable<StartupItem> ScanServices(StartupScanResult scan, bool includeMicrosoft)
     {
-        ServiceController[] services;
-        try { services = ServiceController.GetServices(); }
-        catch (Exception ex) { _log.Warn($"Services enum: {ex.Message}"); yield break; }
-
-        foreach (var sc in services)
+        foreach (var service in ServiceController.GetServices())
         {
-            StartupItem? item = null;
-            try
-            {
-                using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{sc.ServiceName}", writable: false);
-                if (key is null) continue;
-                int start = key.GetValue("Start") is int s ? s : 4;
-                var startupType = StartupPilotLogic.ServiceStartupTypeFromStartValue(start);
-                if (startupType == ServiceStartupType.Unknown) continue;
-
-                string path = (key.GetValue("ImagePath") as string) ?? string.Empty;
-                path = Environment.ExpandEnvironmentVariables(path);
-                string desc = (key.GetValue("Description") as string) ?? string.Empty;
-                if (desc.StartsWith('@')) desc = string.Empty; // MUI resource reference, not readable text
-                string display = string.IsNullOrWhiteSpace(sc.DisplayName) ? sc.ServiceName : sc.DisplayName;
-
-                if (!includeMicrosoft && StartupPilotLogic.LooksLikeMicrosoft(path, display)) continue;
-
-                item = new StartupItem
-                {
-                    Source = StartupSource.Service,
-                    Scope = "Service",
-                    Name = display,
-                    Description = desc,
-                    CommandLine = path,
-                    TargetPath = ExtractExecutablePath(path),
-                    Enabled = startupType == ServiceStartupType.Automatic,
-                    ServiceStartupType = startupType,
-                    Locator = sc.ServiceName,
-                    RequiresAdmin = true,
-                };
-            }
-            catch (Exception ex) { _log.Warn($"Service '{sc.ServiceName}': {ex.Message}"); }
-            finally { sc.Dispose(); }
+            StartupItem? item;
+            using (service)
+                item = scan.TryRead(StartupSource.Service, () => ReadService(service, includeMicrosoft));
             if (item is not null) yield return item;
+        }
+    }
+
+    private static StartupItem? ReadService(ServiceController service, bool includeMicrosoft)
+    {
+        var name = service.ServiceName;
+        using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{name}", writable: false);
+        if (key?.GetValue("Start") is not int start)
+            throw new IOException($"Could not read startup type for '{name}'.");
+        if (start is 0 or 1) return null; // boot and system drivers
+        var mode = StartupPilotLogic.ServiceStartupTypeFromStartValue(start);
+        if (mode == ServiceStartupType.Unknown)
+            throw new IOException($"Unrecognized startup type for '{name}'.");
+
+        var path = Environment.ExpandEnvironmentVariables(key.GetValue("ImagePath") as string ?? string.Empty);
+        var display = string.IsNullOrWhiteSpace(service.DisplayName) ? name : service.DisplayName;
+        if (!includeMicrosoft && StartupPilotLogic.LooksLikeMicrosoft(path, display)) return null;
+        var description = key.GetValue("Description") as string ?? string.Empty;
+        return new StartupItem
+        {
+            Source = StartupSource.Service,
+            Scope = "Service",
+            Name = display,
+            Description = description.StartsWith('@') ? string.Empty : description,
+            CommandLine = path,
+            TargetPath = ExtractExecutablePath(path),
+            Enabled = mode == ServiceStartupType.Automatic,
+            ServiceStartupType = mode,
+            Locator = name,
+            RequiresAdmin = true,
+        };
+    }
+
+    // Read just the selected entry using the same interpretation as a full scan. Do not
+    // suppress errors or apply the Microsoft filter when checking a proposed change.
+    internal static StartupItem? ReadCurrent(StartupItem item, string locator)
+    {
+        switch (item.Source)
+        {
+            case StartupSource.Registry:
+                if (!StartupPilotLogic.TryParseRegistryLocator(locator, out var hive, out var path, out var name))
+                    return null;
+                using (var root = OpenBase(hive))
+                using (var key = root.OpenSubKey(path, writable: false))
+                    return key is null ? null : ReadRegistryItem(key, hive, path, item.Scope, name);
+            case StartupSource.StartupFolder:
+                return ReadStartupFile(locator, item.Scope, item.RequiresAdmin);
+            case StartupSource.TaskScheduler:
+                using (var ts = new TaskService())
+                using (var task = ts.GetTask(locator))
+                    return task is null ? null : BuildTaskItem(task, includeMicrosoft: true);
+            case StartupSource.Service:
+                using (var service = new ServiceController(locator))
+                    return ReadService(service, includeMicrosoft: true);
+            default:
+                return null;
         }
     }
 
@@ -363,19 +355,14 @@ public sealed class StartupScanner
 
     // ---------- helpers ----------
 
-    private static bool? ReadStartupApprovedState(RegistryHive hive, string? approvedSubkey, string valueName)
+    private static bool ReadStartupApprovedState(RegistryHive hive, string approvedSubkey, string valueName)
     {
-        if (string.IsNullOrWhiteSpace(approvedSubkey) || string.IsNullOrWhiteSpace(valueName)) return null;
-        try
-        {
-            using var baseKey = OpenBase(hive);
-            using var key = baseKey.OpenSubKey($@"{StartupPilotLogic.StartupApprovedRoot}\{approvedSubkey}", writable: false);
-            return StartupPilotLogic.ParseStartupApprovedBlob(key?.GetValue(valueName) as byte[]);
-        }
-        catch
-        {
-            return null;
-        }
+        using var baseKey = OpenBase(hive);
+        using var key = baseKey.OpenSubKey($@"{StartupPilotLogic.StartupApprovedRoot}\{approvedSubkey}", writable: false);
+        var value = key?.GetValue(valueName);
+        if (value is null) return true;
+        return StartupPilotLogic.ParseStartupApprovedBlob(value as byte[])
+            ?? throw new IOException($"Unrecognized startup approval for '{valueName}'.");
     }
 
     private static readonly Lazy<IReadOnlyList<string>> SearchDirs = new(() =>

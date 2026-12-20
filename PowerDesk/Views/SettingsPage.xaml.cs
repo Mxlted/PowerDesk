@@ -30,10 +30,8 @@ public partial class SettingsPage : UserControl
 
         StartMinimizedBox.IsChecked = app.Settings.StartMinimized;
         TrayOnCloseBox.IsChecked = app.Settings.MinimizeToTrayOnClose;
-        // The registry is the truth for run-at-startup: the entry may have been removed or disabled
-        // from Task Manager / Autoruns since the preference was saved.
-        app.Settings.RunAtWindowsStartup = StartupRegistration.IsEnabled();
-        RunAtStartupBox.IsChecked = app.Settings.RunAtWindowsStartup;
+        RunAtStartupBox.DataContext = app.Settings;
+        Loaded += (_, _) => RefreshStartupBox();
         GlobalHotkeysBox.IsChecked = app.Settings.GlobalHotkeysEnabled;
         LogPathRun.Text = app.Logger.LogFilePath;
         _loading = false;
@@ -82,44 +80,64 @@ public partial class SettingsPage : UserControl
         }
     }
 
-    private async void RunAtStartup_Changed(object sender, RoutedEventArgs e)
+    private void RefreshStartupBox()
     {
-        if (_loading) return;
         var app = App.Instance;
-        bool enable = RunAtStartupBox.IsChecked == true;
-        bool previous = app.Settings.RunAtWindowsStartup;
+        try { app.Settings.RunAtWindowsStartup = StartupRegistration.IsEnabled(); }
+        catch (Exception ex)
+        {
+            app.Logger.Warn($"Read startup registration: {ex.Message}");
+            app.Status.Set("Could not check the Windows startup entry.", StatusKind.Warning);
+        }
+    }
 
-        // Update the registry FIRST; only flip the persisted setting after the registry write
-        // succeeded. If the subsequent save fails we restore the registry to keep the two in sync.
+    private async void RunAtStartup_Requested(object? sender, EventArgs e)
+    {
+        var app = App.Instance;
+        var pilot = app.StartupPilotModule?.ViewModel;
+        if (pilot?.IsApplying == true)
+        {
+            app.Status.Set("Wait for StartupPilot to finish before changing this setting.", StatusKind.Warning);
+            return;
+        }
+
+        var previous = app.Settings.RunAtWindowsStartup;
+        var enable = !previous;
+        RunAtStartupBox.IsEnabled = false;
         try
         {
-            StartupRegistration.SetEnabled(enable);
+            var changedExternally = StartupRegistration.IsEnabled() != previous;
+            if (!changedExternally)
+            {
+                StartupRegistration.SetEnabled(enable);
+                if (StartupRegistration.IsEnabled() != enable)
+                    throw new InvalidOperationException("Windows did not confirm the startup change.");
+            }
+
+            app.Settings.RunAtWindowsStartup = enable;
+            var saved = await app.SaveSettingsAsync();
+            if (!saved && !changedExternally && StartupRegistration.IsEnabled() == enable)
+                StartupRegistration.SetEnabled(previous);
+            if (pilot is { HasScan: true } or { IsScanning: true })
+                await pilot.RescanAsync();
+
+            if (!saved)
+                app.Status.Set("Could not persist startup change.", StatusKind.Error);
+            else if (changedExternally)
+                app.Status.Set("The Windows startup entry changed elsewhere. The switch has been refreshed.", StatusKind.Warning);
+            else
+                app.Status.Set(enable ? "PowerDesk will start with Windows." : "Removed from Windows startup.", StatusKind.Success);
         }
         catch (Exception ex)
         {
-            app.Logger.Error("Toggle startup (registry)", ex);
+            app.Logger.Error("Toggle startup", ex);
             app.Status.Set("Could not update Windows startup entry.", StatusKind.Error);
-            _loading = true; RunAtStartupBox.IsChecked = previous; _loading = false;
-            return;
         }
-
-        app.Settings.RunAtWindowsStartup = enable;
-        var saved = false;
-        try { saved = await app.SaveSettingsAsync(); }
-        catch (Exception ex) { app.Logger.Error("Toggle startup (save)", ex); }
-
-        if (saved)
+        finally
         {
-            app.Status.Set(enable ? "PowerDesk will start with Windows." : "Removed from Windows startup.", StatusKind.Success);
-            return;
+            RefreshStartupBox();
+            RunAtStartupBox.IsEnabled = true;
         }
-
-        // Save failed: roll the registry back so what's on disk matches what's persisted.
-        try { StartupRegistration.SetEnabled(previous); }
-        catch (Exception revertEx) { app.Logger.Error("Toggle startup revert", revertEx); }
-        app.Settings.RunAtWindowsStartup = previous;
-        _loading = true; RunAtStartupBox.IsChecked = previous; _loading = false;
-        app.Status.Set("Could not persist startup change.", StatusKind.Error);
     }
 
     private async void GlobalHotkeys_Changed(object sender, RoutedEventArgs e)

@@ -69,27 +69,33 @@ public static class StartupRegistration
     /// <summary>The command currently registered, or null when PowerDesk is not in the Run key.</summary>
     public static string? ReadCommand()
     {
-        try
+        using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+        return key?.GetValue(ValueName) switch
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-            return key?.GetValue(ValueName) as string;
-        }
-        catch { return null; }
+            null => null,
+            string command => command,
+            _ => throw new InvalidOperationException("Could not read PowerDesk startup command."),
+        };
     }
 
-    /// <summary>
-    /// True when PowerDesk will actually start with Windows: a Run value exists and Task Manager has not
-    /// marked it disabled.
-    /// </summary>
+    /// <summary>A missing entry is off. Unreadable state must not change the saved preference.</summary>
     public static bool IsEnabled()
     {
         if (ReadCommand() is null) return false;
-        try
-        {
-            using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedKeyPath, writable: false);
-            return ParseApprovedBlob(approved?.GetValue(ValueName) as byte[]) ?? true;
-        }
-        catch { return true; }
+        using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedKeyPath, writable: false);
+        var value = approved?.GetValue(ValueName);
+        if (value is null) return true;
+        return ParseApprovedBlob(value as byte[])
+            ?? throw new InvalidOperationException("Could not read PowerDesk startup approval.");
+    }
+
+    // Unlike launch-time Sync, refreshing after a scan or toggle must never rewrite a Run command.
+    internal static Task<bool> RefreshPreferenceAsync(AppSettings settings, Func<bool> readEnabled, Func<Task<bool>> save)
+    {
+        var enabled = readEnabled();
+        if (settings.RunAtWindowsStartup == enabled) return Task.FromResult(true);
+        settings.RunAtWindowsStartup = enabled;
+        return save();
     }
 
     /// <summary>

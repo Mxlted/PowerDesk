@@ -123,7 +123,8 @@ public partial class App : Application
 
         // Register feature modules. Add more here as the hub grows.
         WindowSizerModule = new WindowSizerModule(Logger, Storage, Status, RecentActions, Icons, Settings);
-        StartupPilotModule = new StartupPilotModule(Logger, Storage, Status, RecentActions, Icons, Permissions, Confirm);
+        StartupPilotModule = new StartupPilotModule(Logger, Storage, Status, RecentActions, Icons, Permissions, Confirm,
+            () => StartupRegistration.RefreshPreferenceAsync(Settings, StartupRegistration.IsEnabled, SaveSettingsAsync));
         Modules.Register(WindowSizerModule);
         Modules.Register(StartupPilotModule);
         Modules.Register(new MonitorDeskModule(Logger, Storage, Status, RecentActions));

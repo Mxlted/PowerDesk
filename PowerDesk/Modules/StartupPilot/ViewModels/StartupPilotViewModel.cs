@@ -25,10 +25,10 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     private readonly JsonStorageService _storage;
     private readonly StatusService _status;
     private readonly RecentActionsService _recent;
-    private readonly IconService _icons;
     private readonly PermissionService _permissions;
     private readonly IConfirmationService _confirm;
-    private readonly StartupScanner _scanner;
+    private readonly Func<bool, Task<StartupScanResult>> _scan;
+    private readonly Func<Task<bool>> _refreshRegistration;
     private readonly StartupController _controller;
     private readonly string _settingsPath;
     private bool _initializing;
@@ -53,9 +53,15 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     [ObservableProperty] private bool _showMicrosoft;
     [ObservableProperty] private bool _confirmBeforeDisable = true;
     [ObservableProperty] private DateTime? _lastScan;
+    [ObservableProperty] private string? _scanWarning;
+    public bool HasScan { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy))]
+    [NotifyCanExecuteChangedFor(nameof(UndoLastCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SetSelectedServiceAutomaticCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SetSelectedServiceManualCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SetSelectedServiceDisabledCommand))]
     private bool _isScanning;
 
     /// <summary>True while a toggle / service change is being applied on a worker thread.</summary>
@@ -93,7 +99,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     public int ManualServiceCount => Items.Count(i => i.Source == StartupSource.Service && i.ServiceStartupType == ServiceStartupType.Manual);
     public int DisabledServiceCount => Items.Count(i => i.Source == StartupSource.Service && i.ServiceStartupType == ServiceStartupType.Disabled);
 
-    public bool IsAdmin => _permissions.IsAdministrator;
+    public bool IsAdmin { get; }
 
     public StartupPilotViewModel(
         ILogger log,
@@ -102,25 +108,46 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         RecentActionsService recent,
         IconService icons,
         PermissionService permissions,
-        IConfirmationService confirm)
+        IConfirmationService confirm,
+        Func<Task<bool>> refreshRegistration)
+        : this(log, storage, status, recent, permissions, confirm, PathService.ModuleSettingsFile("StartupPilot"),
+            permissions.IsAdministrator, new StartupScanner(log, icons).ScanAsync, new WindowsStartupSystem(log),
+            refreshRegistration)
+    {
+    }
+
+    internal StartupPilotViewModel(
+        ILogger log,
+        JsonStorageService storage,
+        StatusService status,
+        RecentActionsService recent,
+        PermissionService permissions,
+        IConfirmationService confirm,
+        string settingsPath,
+        bool isAdmin,
+        Func<bool, Task<StartupScanResult>> scan,
+        IStartupSystem system,
+        Func<Task<bool>> refreshRegistration)
     {
         _log = log;
         _storage = storage;
         _status = status;
         _recent = recent;
-        _icons = icons;
         _permissions = permissions;
         _confirm = confirm;
-        _scanner = new StartupScanner(log, icons);
-        _controller = new StartupController(log);
-        _settingsPath = PathService.ModuleSettingsFile("StartupPilot");
+        IsAdmin = isAdmin;
+        _scan = scan;
+        _controller = new StartupController(log, system);
+        _refreshRegistration = refreshRegistration;
+        _settingsPath = settingsPath;
 
-        ItemsView = new CollectionViewSource { Source = Items }.View;
+        // Keep independent views alive with this VM, including before the user first opens the page.
+        ItemsView = new ListCollectionView(Items);
         ItemsView.Filter = ItemFilter;
         ItemsView.SortDescriptions.Add(new SortDescription(nameof(StartupItem.IsPinned), ListSortDirection.Descending));
         ItemsView.SortDescriptions.Add(new SortDescription(nameof(StartupItem.Name), ListSortDirection.Ascending));
 
-        ServicesView = new CollectionViewSource { Source = Items }.View;
+        ServicesView = new ListCollectionView(Items);
         ServicesView.Filter = ServiceFilter;
         ServicesView.SortDescriptions.Add(new SortDescription(nameof(StartupItem.IsPinned), ListSortDirection.Descending));
         ServicesView.SortDescriptions.Add(new SortDescription(nameof(StartupItem.Name), ListSortDirection.Ascending));
@@ -145,7 +172,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
             LastScan = Settings.LastScan;
             Retention = Settings.Retention;
             History.Clear();
-            foreach (var h in Settings.History) History.Add(h);
+            foreach (var h in Settings.History.OrderByDescending(h => h.Timestamp)) History.Add(h);
             _settingsLoaded = true;
         }
         finally
@@ -153,7 +180,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
             _initializing = false;
         }
 
-        if (Settings.AutoScanOnLaunch) await RescanAsync();
+        if (Settings.AutoScanOnLaunch || _rescanRequested) await RescanAsync();
     }
 
     public Task ShutdownAsync() => SaveAsync();
@@ -263,7 +290,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
 
         // A request that arrives while a scan is running (e.g. flipping "Microsoft" mid-scan) is queued
         // rather than dropped, so the list always reflects the latest options.
-        if (IsScanning) { _rescanRequested = true; return; }
+        if (IsBusy || !_settingsLoaded) { _rescanRequested = true; return; }
         IsScanning = true;
         try
         {
@@ -281,39 +308,61 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         _status.Set("Scanning startup items…", StatusKind.Info);
         try
         {
-            var includeMicrosoft = ShowMicrosoft;
-            var list = await _scanner.ScanAsync(includeMicrosoft);
-            var isAdmin = IsAdmin;
-            // Merge notes/pinned from settings.
-            foreach (var i in list)
-            {
-                var key = NoteKey(i);
-                if (Settings.Notes.TryGetValue(key, out var note)) i.Note = note;
-                i.IsPinned = Settings.Pinned.Contains(key);
-                i.NeedsElevation = i.RequiresAdmin && !isAdmin;
-            }
-            UiDispatcher.Invoke(() =>
-            {
-                // Keep the selection across rescans by identity (source + locator) rather than object reference.
-                var selectedKey = SelectedItem is { } s ? NoteKey(s) : null;
-                var selectedServiceKey = SelectedService is { } ss ? NoteKey(ss) : null;
+            var scan = await _scan(ShowMicrosoft);
+            if (_rescanRequested) return; // A newer request superseded this result.
 
-                Items.Clear();
-                foreach (var i in list) Items.Add(i);
-                SelectedItem = selectedKey is null ? null : Items.FirstOrDefault(i => NoteKey(i) == selectedKey);
-                SelectedService = selectedServiceKey is null ? null : Items.FirstOrDefault(i => NoteKey(i) == selectedServiceKey);
+            var selectedKey = SelectedItem is { } s ? NoteKey(s) : null;
+            var selectedServiceKey = SelectedService is { } ss ? NoteKey(ss) : null;
+            Items.Clear();
+            foreach (var item in scan.Items)
+            {
+                var key = NoteKey(item);
+                item.Note = Settings.Notes.GetValueOrDefault(key, string.Empty);
+                item.IsPinned = Settings.Pinned.Contains(key);
+                item.NeedsElevation = item.RequiresAdmin && !IsAdmin;
+                Items.Add(item);
+            }
+            SelectedItem = selectedKey is null ? null : Items.FirstOrDefault(i => NoteKey(i) == selectedKey);
+            SelectedService = selectedServiceKey is null ? null : Items.FirstOrDefault(i => NoteKey(i) == selectedServiceKey);
+            HasScan = true;
+            RaiseCounts();
+
+            if (scan.FailedSources.Count == 0)
+            {
+                ScanWarning = null;
                 LastScan = DateTime.Now;
-                RaiseCounts();
-            });
-            _status.Set($"Scan complete: {StartupEntryCount} startup entries, {ServiceCount} services.", StatusKind.Success);
-            _recent.Add("StartupPilot", $"Scanned {Items.Count} startup items.");
+                var message = $"Scan complete. {StartupEntryCount} startup entries, {ServiceCount} services.";
+                _status.Set(message, StatusKind.Success);
+                _recent.Add("StartupPilot", message);
+            }
+            else
+            {
+                var names = string.Join(", ", scan.FailedSources.Select(StartupPilotLogic.SourceLabel));
+                ScanWarning = $"Incomplete scan. Could not read all items from {names}. Rescan to retry.";
+                _status.Set(ScanWarning, StatusKind.Warning);
+                _recent.Add("StartupPilot", ScanWarning);
+            }
             await SaveAsync();
+            await RefreshRegistrationAsync();
         }
         catch (Exception ex)
         {
+            if (_rescanRequested) return;
             _log.Error("Rescan", ex);
-            _status.Set("Scan failed. See logs.", StatusKind.Error);
+            ScanWarning = HasScan ? "Scan failed. Showing previous results. Rescan to retry."
+                                  : "Scan failed. Rescan to retry or check the log in Settings.";
+            _status.Set(ScanWarning, StatusKind.Error);
         }
+    }
+
+    private async Task RefreshRegistrationAsync()
+    {
+        try
+        {
+            if (await _refreshRegistration()) return;
+        }
+        catch (Exception ex) { _log.Warn($"Refresh startup registration: {ex.Message}"); }
+        _status.Set("Could not sync the PowerDesk startup preference. Check Settings.", StatusKind.Warning);
     }
 
     private void RaiseCounts()
@@ -352,13 +401,23 @@ public sealed partial class StartupPilotViewModel : ObservableObject
 
     private bool TryBeginApply()
     {
-        if (IsApplying)
+        if (IsBusy || !_settingsLoaded)
         {
-            _status.Set("Another change is still being applied.", StatusKind.Warning);
+            _status.Set("Wait for StartupPilot to finish before making a change.", StatusKind.Warning);
             return false;
         }
         IsApplying = true;
         return true;
+    }
+
+    private async Task EndApplyAsync()
+    {
+        IsApplying = false;
+        if (!_rescanRequested) return;
+        var (message, kind) = (_status.Message, _status.Kind);
+        await RescanAsync();
+        if ((kind is StatusKind.Error or StatusKind.Warning) && _status.Kind == StatusKind.Success)
+            _status.Set(message, kind);
     }
 
     private void RefreshViews()
@@ -369,65 +428,90 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task ToggleItemAsync(StartupItem? item)
+    public Task ToggleItemAsync(StartupItem? item)
     {
         item ??= SelectedItem;
-        if (item is null) return;
+        if (item is null) return Task.CompletedTask;
         if (item.Source == StartupSource.Service)
-        {
-            var targetType = item.ServiceStartupType == ServiceStartupType.Automatic
-                ? ServiceStartupType.Disabled
-                : ServiceStartupType.Automatic;
-            await SetServiceStartupTypeAsync(item, targetType);
-            return;
-        }
-        bool target = !item.Enabled;
+            return SetServiceStartupTypeAsync(item, item.ServiceStartupType == ServiceStartupType.Automatic
+                ? ServiceStartupType.Disabled : ServiceStartupType.Automatic);
 
-        if (item.NeedsElevation)
-        {
-            _status.Set("Administrator privileges are required to change that item.", StatusKind.Warning);
-            return;
-        }
+        return ApplySingleAsync(item, !item.Enabled);
+    }
 
-        if (!target && ConfirmBeforeDisable)
-        {
-            if (!_confirm.Confirm($"Disable '{item.Name}'?\n\n{item.CommandLine}", "Confirm disable", destructive: true))
-                return;
-        }
+    private bool ConfirmChange(StartupItem item, bool enabled, ServiceStartupType? mode, StartupHistoryEntry? undo)
+    {
+        if (undo is { TargetFingerprint: null })
+            return _confirm.Confirm($"Older history cannot verify the original command. Restore '{item.Name}' to {undo.OldValueLabel}?\n\nCurrent command\n{item.CommandLine}",
+                "Confirm undo", destructive: true);
+        if (mode == ServiceStartupType.Automatic)
+            return _confirm.Confirm($"Set '{item.Name}' to Automatic?\n\nThis service can start when Windows starts.",
+                "Confirm service startup type", destructive: true);
+        if (!ConfirmBeforeDisable || enabled || mode == ServiceStartupType.Manual) return true;
+        if (mode == ServiceStartupType.Disabled)
+            return _confirm.Confirm($"Disable service '{item.Name}'?\n\nDisabled services cannot start until their startup type is changed again.",
+                "Confirm service disable", destructive: true);
+        return _confirm.Confirm($"Disable '{item.Name}'?\n\n{item.CommandLine}", "Confirm disable", destructive: true);
+    }
 
+    private async Task ApplySingleAsync(StartupItem item, bool enabled, ServiceStartupType? mode = null,
+        StartupHistoryEntry? undo = null)
+    {
         if (!TryBeginApply()) return;
         try
         {
-            var oldKey = NoteKey(item);
-            var result = await RunControllerAsync(() => _controller.Toggle(item, target));
-            if (result.NeedsElevation)
+            if (!Items.Contains(item))
             {
-                _status.Set("Administrator privileges required for that item.", StatusKind.Warning);
+                _status.Set("This row is out of date. Select the item again.", StatusKind.Warning);
                 return;
             }
-            if (!result.Success)
+            if (item.NeedsElevation || (item.Source == StartupSource.Service && !IsAdmin))
             {
-                _status.Set(result.Message, StatusKind.Error);
+                _status.Set("Administrator privileges are required to change that item.", StatusKind.Warning);
                 return;
             }
-            var updatedLocator = result.UpdatedLocator ?? item.Locator;
-            MigrateItemMetadata(item, oldKey, updatedLocator);
-            item.Locator = updatedLocator;
-
-            var entry = new StartupHistoryEntry
+            if (!ConfirmChange(item, enabled, mode, undo)) return;
+            var result = await ChangeAsync(item, enabled, mode, undo);
+            if (result.Success)
             {
-                ItemName = item.Name, Source = item.Source,
-                OldEnabled = item.Enabled, NewEnabled = target,
-                ItemLocator = item.Locator, Scope = item.Scope,
-            };
-            History.Insert(0, entry);
-            item.Enabled = target;
-            RefreshViews();
-            _recent.Add("StartupPilot", $"{(target ? "Enabled" : "Disabled")}: {item.Name}");
-            _status.Set(result.Message, StatusKind.Success);
-            await SaveAsync();
+                RefreshViews();
+                var action = undo is not null ? "Undo" : item.StatusLabel;
+                _recent.Add("StartupPilot", $"{action}: {item.Name}");
+                _status.Set(undo is not null ? "Undid last change." : result.Message, StatusKind.Success);
+                await SaveAsync();
+            }
+            else
+            {
+                _status.Set(result.Message, result.NeedsElevation || result.RequiresRescan ? StatusKind.Warning : StatusKind.Error);
+            }
+            if (StartupPilotLogic.IsPowerDeskRegistration(item)) await RefreshRegistrationAsync();
         }
-        finally { IsApplying = false; }
+        finally { await EndApplyAsync(); }
+    }
+
+    private async Task<StartupActionResult> ChangeAsync(StartupItem item, bool enabled,
+        ServiceStartupType? mode = null, StartupHistoryEntry? undo = null)
+    {
+        var result = await RunControllerAsync(() => _controller.Change(item, enabled, mode));
+        if (result.VerifiedItem is not { } verified) return result;
+
+        var entry = new StartupHistoryEntry
+        {
+            ItemName = item.Name, Source = item.Source, Scope = item.Scope,
+            ItemLocator = verified.Locator, TargetFingerprint = StartupPilotLogic.TargetFingerprint(verified),
+            OldEnabled = item.Enabled, NewEnabled = verified.Enabled,
+            OldServiceStartupType = mode.HasValue ? item.ServiceStartupType : null,
+            NewServiceStartupType = mode, IsUndo = undo is not null,
+        };
+        MigrateItemMetadata(item, NoteKey(item), verified.Locator);
+        item.Locator = verified.Locator;
+        item.CommandLine = verified.CommandLine;
+        item.TargetPath = verified.TargetPath;
+        item.Enabled = verified.Enabled;
+        item.ServiceStartupType = verified.ServiceStartupType;
+        if (undo is not null) undo.Undone = true;
+        History.Insert(0, entry);
+        return result;
     }
 
     [RelayCommand]
@@ -475,28 +559,30 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         var prompt = files.Count == 1
             ? $"Add '{Path.GetFileName(files[0])}' to your Startup folder?\n\nIt will launch every time you sign in. You can disable it from this list later or delete the shortcut from the Startup folder."
             : $"Add {files.Count} items to your Startup folder?\n\n{preview}\n\nThey will launch every time you sign in. You can disable them from this list later or delete the shortcuts from the Startup folder.";
-        if (!_confirm.Confirm(prompt, "Add to startup", destructive: false)) return;
-
         if (!TryBeginApply()) return;
         var added = new List<string>();
         var failed = new List<string>();
         try
         {
+            if (!_confirm.Confirm(prompt, "Add to startup", destructive: false)) return;
             foreach (var file in files)
             {
-                var result = await RunControllerAsync(() => _controller.AddStartupFolderEntry(file, allUsers: false));
-                if (result.Success && result.UpdatedLocator is { } locator) added.Add(locator);
-                else failed.Add($"{Path.GetFileName(file)}: {result.Message}");
+                var result = await RunControllerAsync(() => _controller.AddStartupFolderEntry(file));
+                if (result.UpdatedLocator is { } locator) added.Add(locator);
+                if (!result.Success || result.UpdatedLocator is null) failed.Add($"{Path.GetFileName(file)}: {result.Message}");
             }
         }
-        finally { IsApplying = false; }
+        finally
+        {
+            if (added.Count > 0) _rescanRequested = true;
+            await EndApplyAsync();
+        }
 
         if (added.Count > 0)
         {
             _recent.Add("StartupPilot", added.Count == 1
                 ? $"Added to startup: {Path.GetFileNameWithoutExtension(added[0])}"
                 : $"Added {added.Count} startup entries.");
-            await RescanAsync();
             var created = Items.FirstOrDefault(i => i.Source == StartupSource.StartupFolder
                 && string.Equals(i.Locator, added[0], StringComparison.OrdinalIgnoreCase));
             if (created is not null) SelectedItem = created;
@@ -508,10 +594,12 @@ public sealed partial class StartupPilotViewModel : ObservableObject
             1 => $"Added '{Path.GetFileNameWithoutExtension(added[0])}' to your Startup folder.",
             _ => $"Added {added.Count} entries to your Startup folder.",
         };
-        if (failed.Count > 0) summary += $" Failed: {string.Join("; ", failed)}";
+        if (failed.Count > 0) summary += " " + string.Join(" ", failed);
         if (folders > 0) summary += $" {folders} folder(s) skipped.";
         if (missing > 0) summary += $" {missing} item(s) not found.";
-        _status.Set(summary, added.Count == 0 ? StatusKind.Error : failed.Count > 0 || folders > 0 || missing > 0 ? StatusKind.Warning : StatusKind.Success);
+        if (added.Count > 0 && ScanWarning is not null) summary += " " + ScanWarning;
+        _status.Set(summary, added.Count == 0 ? StatusKind.Error :
+            failed.Count > 0 || folders > 0 || missing > 0 || ScanWarning is not null ? StatusKind.Warning : StatusKind.Success);
     }
 
     [RelayCommand]
@@ -526,7 +614,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     }
     private async Task BulkSetAsync(System.Collections.IList? selection, bool enable)
     {
-        var items = selection?.OfType<StartupItem>().ToList() ?? new List<StartupItem>();
+        var items = selection?.OfType<StartupItem>().Distinct().ToList() ?? [];
         if (items.Count == 0)
         {
             _status.Set("Select rows in the table first.", StatusKind.Warning);
@@ -544,49 +632,47 @@ public sealed partial class StartupPilotViewModel : ObservableObject
             _status.Set($"All selected items are already {(enable ? "enabled" : "disabled")}.", StatusKind.Info);
             return;
         }
-        if (!enable && ConfirmBeforeDisable)
-        {
-            if (!_confirm.Confirm($"Disable {pending.Count} item(s)?", "Confirm bulk disable", destructive: true))
-                return;
-        }
         if (!TryBeginApply()) return;
-        int changed = 0, needAdmin = 0, failed = 0;
         try
         {
+            if (!enable && ConfirmBeforeDisable &&
+                !_confirm.Confirm($"Disable {pending.Count} item(s)?", "Confirm bulk disable", destructive: true))
+                return;
+
+            int changed = 0, needAdmin = 0, failed = 0, unverified = 0;
             foreach (var item in pending)
             {
+                if (!Items.Contains(item)) { unverified++; continue; }
                 if (item.NeedsElevation) { needAdmin++; continue; }
-                var oldKey = NoteKey(item);
-                var r = await RunControllerAsync(() => _controller.Toggle(item, enable));
-                if (r.Success)
+                var result = await ChangeAsync(item, enable);
+                if (result.Success) changed++;
+                else if (result.NeedsElevation) needAdmin++;
+                else
                 {
-                    var updatedLocator = r.UpdatedLocator ?? item.Locator;
-                    MigrateItemMetadata(item, oldKey, updatedLocator);
-                    item.Locator = updatedLocator;
-                    History.Insert(0, new StartupHistoryEntry
-                    {
-                        ItemName = item.Name, Source = item.Source, OldEnabled = item.Enabled,
-                        NewEnabled = enable, ItemLocator = item.Locator, Scope = item.Scope,
-                    });
-                    item.Enabled = enable;
-                    changed++;
+                    if (result.RequiresRescan) unverified++;
+                    else failed++;
+                    _log.Warn($"Bulk {(enable ? "enable" : "disable")} '{item.Name}': {result.Message}");
                 }
-                else if (r.NeedsElevation) needAdmin++;
-                else { failed++; _log.Warn($"Bulk {(enable ? "enable" : "disable")} '{item.Name}': {r.Message}"); }
             }
-            RefreshViews();
-            _recent.Add("StartupPilot", $"Bulk {(enable ? "enable" : "disable")}: {changed} changed.");
+
             var msg = $"{changed} changed.";
             if (needAdmin > 0) msg += $" {needAdmin} need administrator.";
-            if (failed > 0)    msg += $" {failed} failed (see log).";
+            if (unverified > 0) msg += $" {unverified} changed externally or could not be verified. Rescan to check.";
+            if (failed > 0) msg += $" {failed} failed (see log).";
             if (skippedServices > 0) msg += $" {skippedServices} service item(s) skipped.";
-            _status.Set(msg, failed > 0 || needAdmin > 0 || skippedServices > 0 ? StatusKind.Warning : StatusKind.Success);
-            await SaveAsync();
+            _status.Set(msg, failed + needAdmin + skippedServices + unverified > 0 ? StatusKind.Warning : StatusKind.Success);
+            if (changed > 0)
+            {
+                RefreshViews();
+                _recent.Add("StartupPilot", $"Bulk {(enable ? "enable" : "disable")}: {msg}");
+                await SaveAsync();
+            }
+            if (pending.Any(StartupPilotLogic.IsPowerDeskRegistration)) await RefreshRegistrationAsync();
         }
-        finally { IsApplying = false; }
+        finally { await EndApplyAsync(); }
     }
 
-    private bool CanChangeSelectedService() => SelectedService is not null && !IsApplying;
+    private bool CanChangeSelectedService() => SelectedService is not null && !IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanChangeSelectedService))]
     public async Task SetSelectedServiceAutomaticAsync() =>
@@ -608,140 +694,38 @@ public sealed partial class StartupPilotViewModel : ObservableObject
             _status.Set("Select a service first.", StatusKind.Warning);
             return;
         }
+        if (!StartupPilotLogic.IsServiceMode(startupType) || !StartupPilotLogic.IsServiceMode(item.ServiceStartupType))
+        {
+            _status.Set("Unknown service startup type. Rescan before trying again.", StatusKind.Warning);
+            return;
+        }
         if (item.ServiceStartupType == startupType)
         {
             _status.Set($"Service is already {item.StartupTypeLabel}.", StatusKind.Info);
             return;
         }
-        if (!IsAdmin)
-        {
-            _status.Set("Changing a service start type requires administrator privileges.", StatusKind.Warning);
-            return;
-        }
-        if (startupType == ServiceStartupType.Automatic)
-        {
-            if (!_confirm.Confirm(
-                    $"Set '{item.Name}' to Automatic?\n\nThis service can start when Windows starts.",
-                    "Confirm service startup type",
-                    destructive: true))
-                return;
-        }
-        if (startupType == ServiceStartupType.Disabled && ConfirmBeforeDisable)
-        {
-            if (!_confirm.Confirm(
-                    $"Disable service '{item.Name}'?\n\nDisabled services cannot start until their startup type is changed again.",
-                    "Confirm service disable",
-                    destructive: true))
-                return;
-        }
-
-        if (!TryBeginApply()) return;
-        try
-        {
-            var oldType = item.ServiceStartupType;
-            var oldEnabled = item.Enabled;
-            var result = await RunControllerAsync(() => _controller.SetServiceStartupType(item, startupType));
-            if (result.NeedsElevation)
-            {
-                _status.Set("Administrator privileges required for that service.", StatusKind.Warning);
-                return;
-            }
-            if (!result.Success)
-            {
-                _status.Set(result.Message, StatusKind.Error);
-                return;
-            }
-
-            item.ServiceStartupType = startupType;
-            item.Enabled = startupType == ServiceStartupType.Automatic;
-            History.Insert(0, new StartupHistoryEntry
-            {
-                ItemName = item.Name,
-                Source = item.Source,
-                OldEnabled = oldEnabled,
-                NewEnabled = item.Enabled,
-                OldServiceStartupType = oldType,
-                NewServiceStartupType = startupType,
-                ItemLocator = item.Locator,
-                Scope = item.Scope,
-            });
-            RefreshViews();
-            _recent.Add("StartupPilot", $"Service startup type: {item.Name} → {item.StartupTypeLabel}");
-            _status.Set(result.Message, StatusKind.Success);
-            await SaveAsync();
-        }
-        finally { IsApplying = false; }
+        await ApplySingleAsync(item, startupType == ServiceStartupType.Automatic, startupType);
     }
 
-    private bool CanUndoLast() => History.Count > 0 && !IsApplying;
+    private StartupHistoryEntry? LastChange => History.FirstOrDefault(h => !h.IsUndo && !h.Undone);
+
+    private bool CanUndoLast() => !IsBusy && LastChange is { } last && StartupPilotLogic.IsUndoable(last);
 
     [RelayCommand(CanExecute = nameof(CanUndoLast))]
     public async Task UndoLastAsync()
     {
-        if (History.Count == 0) { _status.Set("Nothing to undo.", StatusKind.Info); return; }
-        var last = History[0];
-        if (!StartupPilotLogic.IsUndoable(last))
+        if (LastChange is not { } last || !StartupPilotLogic.IsUndoable(last))
         {
-            _status.Set("Last entry has no change.", StatusKind.Info);
+            _status.Set("Nothing to undo.", StatusKind.Info);
             return;
         }
-        var item = Items.FirstOrDefault(i => i.Locator == last.ItemLocator && i.Source == last.Source);
-        if (item is null) { _status.Set("Item no longer present.", StatusKind.Warning); return; }
-        if (item.NeedsElevation)
+        var item = Items.FirstOrDefault(i => StartupPilotLogic.MatchesHistory(last, i));
+        if (item is null)
         {
-            _status.Set("Undo requires administrator privileges.", StatusKind.Warning);
+            _status.Set("The last changed item is missing or no longer matches history. Rescan before undoing.", StatusKind.Warning);
             return;
         }
-        if (!TryBeginApply()) return;
-        try
-        {
-            if (last.Source == StartupSource.Service && last.OldServiceStartupType.HasValue)
-            {
-                var restoreType = last.OldServiceStartupType.Value;
-                var oldType = item.ServiceStartupType;
-                var oldEnabled = item.Enabled;
-                var rService = await RunControllerAsync(() => _controller.SetServiceStartupType(item, restoreType));
-                if (rService.NeedsElevation) { _status.Set("Undo requires administrator privileges.", StatusKind.Warning); return; }
-                if (!rService.Success) { _status.Set("Undo failed: " + rService.Message, StatusKind.Error); return; }
-                item.ServiceStartupType = restoreType;
-                item.Enabled = item.ServiceStartupType == ServiceStartupType.Automatic;
-                History.RemoveAt(0);
-                History.Insert(0, new StartupHistoryEntry
-                {
-                    ItemName = item.Name, Source = item.Source,
-                    OldEnabled = oldEnabled, NewEnabled = item.Enabled,
-                    OldServiceStartupType = oldType,
-                    NewServiceStartupType = item.ServiceStartupType,
-                    ItemLocator = item.Locator, Scope = item.Scope,
-                });
-                RefreshViews();
-                _recent.Add("StartupPilot", $"Undo service startup type: {item.Name}");
-                _status.Set("Undid last change.", StatusKind.Success);
-                await SaveAsync();
-                return;
-            }
-            var oldKey = NoteKey(item);
-            var restoreEnabled = last.OldEnabled;
-            var r = await RunControllerAsync(() => _controller.Toggle(item, restoreEnabled));
-            if (r.NeedsElevation) { _status.Set("Undo requires administrator privileges.", StatusKind.Warning); return; }
-            if (!r.Success) { _status.Set("Undo failed: " + r.Message, StatusKind.Error); return; }
-            var updatedLocator = r.UpdatedLocator ?? item.Locator;
-            MigrateItemMetadata(item, oldKey, updatedLocator);
-            item.Locator = updatedLocator;
-            item.Enabled = restoreEnabled;
-            History.RemoveAt(0);
-            History.Insert(0, new StartupHistoryEntry
-            {
-                ItemName = item.Name, Source = item.Source,
-                OldEnabled = last.NewEnabled, NewEnabled = restoreEnabled,
-                ItemLocator = item.Locator, Scope = item.Scope,
-            });
-            RefreshViews();
-            _recent.Add("StartupPilot", $"Undo: {item.Name}");
-            _status.Set("Undid last change.", StatusKind.Success);
-            await SaveAsync();
-        }
-        finally { IsApplying = false; }
+        await ApplySingleAsync(item, last.OldEnabled, last.OldServiceStartupType, last);
     }
 
     [RelayCommand]
@@ -776,7 +760,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     public async Task TogglePinnedAsync(StartupItem? item)
     {
         item ??= SelectedItem;
-        if (item is null) return;
+        if (item is null || !Items.Contains(item)) return;
         item.IsPinned = !item.IsPinned;
         var key = NoteKey(item);
         if (item.IsPinned) Settings.Pinned.Add(key);
@@ -788,6 +772,11 @@ public sealed partial class StartupPilotViewModel : ObservableObject
 
     public async Task SetNoteAsync(StartupItem item, string note)
     {
+        if (!Items.Contains(item))
+        {
+            _status.Set("The item changed. Select it again to edit its note.", StatusKind.Warning);
+            return;
+        }
         item.Note = note ?? string.Empty;
         var key = NoteKey(item);
         if (string.IsNullOrWhiteSpace(item.Note)) Settings.Notes.Remove(key);
@@ -822,14 +811,20 @@ public sealed partial class StartupPilotViewModel : ObservableObject
             FileName = $"startuppilot-history-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
             Filter = "CSV files (*.csv)|*.csv|All files|*.*",
         };
-        if (dlg.ShowDialog() != true) return;
+        if (dlg.ShowDialog() == true) ExportHistory(dlg.FileName);
+    }
+
+    internal void ExportHistory(string file)
+    {
         try
         {
             // UTF-8 with BOM so Excel reads non-ASCII item names correctly.
-            using var w = new StreamWriter(dlg.FileName, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            w.WriteLine("Timestamp,Item,Source,Scope,Old,New");
-            foreach (var h in History)
-                w.WriteLine(StartupPilotLogic.CsvLine(h.TimestampDisplay, h.ItemName, h.Source.ToString(), h.Scope, h.OldValueLabel, h.NewValueLabel));
+            using (var w = new StreamWriter(file, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)))
+            {
+                w.WriteLine("Timestamp,Item,Source,Scope,Old,New");
+                foreach (var h in History)
+                    w.WriteLine(StartupPilotLogic.CsvLine(h.TimestampDisplay, h.ItemName, h.Source.ToString(), h.Scope, h.OldValueLabel, h.NewValueLabel));
+            }
             _status.Set("History exported.", StatusKind.Success);
         }
         catch (Exception ex)

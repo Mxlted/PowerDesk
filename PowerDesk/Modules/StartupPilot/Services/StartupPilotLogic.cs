@@ -3,7 +3,10 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Win32;
+using PowerDesk.Core.Services;
 using PowerDesk.Modules.StartupPilot.Models;
 
 namespace PowerDesk.Modules.StartupPilot.Services;
@@ -229,6 +232,36 @@ internal static class StartupPilotLogic
         _ => ServiceStartupType.Unknown,
     };
 
+    public static string SourceLabel(StartupSource source) => source switch
+    {
+        StartupSource.StartupFolder => "Startup Folder",
+        StartupSource.TaskScheduler => "Task Scheduler",
+        StartupSource.Service => "Services",
+        _ => source.ToString(),
+    };
+
+    public static bool IsPowerDeskRegistration(StartupItem item) =>
+        item.Source == StartupSource.Registry &&
+        TryParseRegistryLocator(item.Locator, out var hive, out var path, out var name) &&
+        hive == RegistryHive.CurrentUser && ParentOfAutorunsDisabledKey(path).Equals(RunKey, StringComparison.OrdinalIgnoreCase) &&
+        name.Equals(StartupRegistration.ValueName, StringComparison.OrdinalIgnoreCase);
+
+    // Do not persist entire command lines (which may contain private arguments) in history.
+    // A non-shortcut moved out of Disabled changes its own path but keeps its file metadata.
+    public static string TargetFingerprint(StartupItem item)
+    {
+        var self = item.Source == StartupSource.StartupFolder && item.CommandLine == $"\"{item.Locator}\"";
+        var target = self ? Path.GetFileName(item.Locator) : $"{item.CommandLine}\0{item.TargetPath}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{item.SourceVersion}\0{target}")));
+    }
+
+    public static bool SameTarget(StartupItem expected, StartupItem actual, string locator) =>
+        expected.Source == actual.Source &&
+        string.Equals(locator, actual.Locator, StringComparison.OrdinalIgnoreCase) &&
+        expected.Scope == actual.Scope && expected.RequiresAdmin == actual.RequiresAdmin &&
+        string.Equals(expected.Name, actual.Name, StringComparison.OrdinalIgnoreCase) &&
+        TargetFingerprint(expected) == TargetFingerprint(actual);
+
     public static string NoteKey(StartupSource source, string locator) => $"{source}|{locator}";
 
     // ---------------------------------------------------------------- Adding startup-folder entries
@@ -303,10 +336,25 @@ internal static class StartupPilotLogic
     /// <summary>True when the entry records an actual state change that can be undone.</summary>
     public static bool IsUndoable(StartupHistoryEntry entry)
     {
+        if (entry.IsUndo || entry.Undone) return false;
+        if (entry.Source == StartupSource.Service &&
+            (!IsServiceMode(entry.OldServiceStartupType) || !IsServiceMode(entry.NewServiceStartupType)))
+            return false;
         if (entry.OldServiceStartupType.HasValue && entry.NewServiceStartupType.HasValue)
             return entry.OldServiceStartupType.Value != entry.NewServiceStartupType.Value;
         return entry.OldEnabled != entry.NewEnabled;
     }
+
+    public static bool IsServiceMode(ServiceStartupType? mode) =>
+        mode is ServiceStartupType.Automatic or ServiceStartupType.Manual or ServiceStartupType.Disabled;
+
+    public static bool MatchesHistory(StartupHistoryEntry entry, StartupItem item) =>
+        item.Source == entry.Source &&
+        item.Locator.Equals(entry.ItemLocator, StringComparison.OrdinalIgnoreCase) &&
+        item.Name.Equals(entry.ItemName, StringComparison.OrdinalIgnoreCase) &&
+        item.Scope == entry.Scope && item.Enabled == entry.NewEnabled &&
+        (item.Source != StartupSource.Service || item.ServiceStartupType == entry.NewServiceStartupType) &&
+        (entry.TargetFingerprint is null || TargetFingerprint(item) == entry.TargetFingerprint);
 
     // ---------------------------------------------------------------- CSV
 
@@ -314,7 +362,9 @@ internal static class StartupPilotLogic
     public static string CsvField(string? value)
     {
         var s = value ?? string.Empty;
-        if (s.Length > 0 && (s[0] is '=' or '+' or '-' or '@' or '\t' or '\r'))
+        var trimmed = s.AsSpan().TrimStart();
+        if ((s.Length > 0 && s[0] is '\t' or '\r' or '\n') ||
+            (!trimmed.IsEmpty && trimmed[0] is '=' or '+' or '-' or '@'))
             s = "'" + s;
         return "\"" + s.Replace("\"", "\"\"") + "\"";
     }

@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using PowerDesk.Core.Logging;
 using PowerDesk.Modules.StartupPilot.Models;
 using PowerDesk.Modules.StartupPilot.Services;
 
@@ -6,6 +7,45 @@ namespace PowerDesk.Tests.Modules;
 
 public sealed class StartupPilotTests
 {
+    private sealed class TestLog : ILogger
+    {
+        public string LogFilePath => string.Empty;
+        public void Info(string message) { }
+        public void Warn(string message) { }
+        public void Error(string message, Exception? ex = null) { }
+    }
+
+    [Fact]
+    public void Scan_ContinuesAfterFailuresAndPreservesRowsYieldedBeforeAnError()
+    {
+        static IEnumerable<StartupItem> Partial()
+        {
+            yield return new StartupItem { Name = "First task", Source = StartupSource.TaskScheduler };
+            throw new UnauthorizedAccessException("Next task folder");
+        }
+
+        var scan = new StartupScanResult(new TestLog());
+        scan.SafeAdd(StartupSource.Registry, () => [new StartupItem { Name = "Login" }]);
+        scan.SafeAdd(StartupSource.TaskScheduler, Partial);
+        scan.SafeAdd(StartupSource.StartupFolder, () => throw new IOException());
+        scan.SafeAdd(StartupSource.Service, () => [new StartupItem { Name = "Later", Source = StartupSource.Service }]);
+
+        Assert.Equal(["Login", "First task", "Later"], scan.Items.Select(i => i.Name));
+        Assert.True(scan.FailedSources.SetEquals([StartupSource.TaskScheduler, StartupSource.StartupFolder]));
+    }
+
+    [Fact]
+    public void Scan_EmptySuccessfulSourceIsDistinctFromAnUnreadableSource()
+    {
+        var scan = new StartupScanResult(new TestLog());
+        scan.SafeAdd(StartupSource.Registry, () => []);
+        Assert.Empty(scan.FailedSources);
+        scan.SafeAdd(StartupSource.Registry, () => throw new UnauthorizedAccessException());
+        scan.SafeAdd(StartupSource.Registry, () => throw new IOException());
+        Assert.Empty(scan.Items);
+        Assert.Equal(StartupSource.Registry, Assert.Single(scan.FailedSources));
+    }
+
     // ------------------------------------------------------------------ command-line parsing
 
     private static readonly string[] NoSearchDirs = Array.Empty<string>();
