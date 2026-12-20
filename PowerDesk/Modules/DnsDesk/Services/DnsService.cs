@@ -10,31 +10,51 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32;
 using PowerDesk.Core.Logging;
 using PowerDesk.Modules.DnsDesk.Models;
 
 namespace PowerDesk.Modules.DnsDesk.Services;
 
+internal sealed record DnsApplyResult(bool Success, string Message, IReadOnlyList<DnsAdapter>? Adapters);
+internal delegate Task<(int ExitCode, string Output, string Error)> DnsProcessRunner(
+    string fileName, string[] args, CancellationToken cancellationToken);
+
 public sealed class DnsService
 {
-    private static readonly TimeSpan ProcessTimeout = TimeSpan.FromSeconds(15);
+    private readonly TimeSpan _processTimeout = TimeSpan.FromSeconds(15);
 
     // netsh/ipconfig write their (possibly localized) output in the OEM code page, not UTF-8.
     // Decoding with the wrong encoding turns failure text into mojibake, so resolve it once.
     private static readonly Encoding? ConsoleEncoding = ResolveConsoleEncoding();
 
     private readonly ILogger _log;
+    private readonly Func<IReadOnlyList<DnsAdapter>> _readAdapters;
+    private readonly DnsProcessRunner _runProcess;
 
     public DnsService(ILogger log)
     {
         _log = log;
+        _readAdapters = ReadWindowsAdapters;
+        _runProcess = RunProcessAsync;
+    }
+
+    internal DnsService(ILogger log, Func<IReadOnlyList<DnsAdapter>> readAdapters,
+        DnsProcessRunner runProcess, TimeSpan? processTimeout = null)
+    {
+        _log = log;
+        _readAdapters = readAdapters;
+        _runProcess = runProcess;
+        if (processTimeout.HasValue) _processTimeout = processTimeout.Value;
     }
 
     /// <summary>
     /// Enumerates physical/virtual adapters (loopback and tunnels excluded) with their DNS servers,
     /// gateways and IPv6 usability. Safe to call from a background thread.
     /// </summary>
-    public IReadOnlyList<DnsAdapter> GetAdapters()
+    public IReadOnlyList<DnsAdapter> GetAdapters() => _readAdapters();
+
+    private IReadOnlyList<DnsAdapter> ReadWindowsAdapters()
     {
         var adapters = new List<DnsAdapter>();
         NetworkInterface[] interfaces;
@@ -52,36 +72,11 @@ public sealed class DnsService
             if (string.IsNullOrWhiteSpace(adapter.Name))
                 continue;
 
-            IPInterfaceProperties props;
-            try { props = adapter.GetIPProperties(); }
+            try { adapters.Add(ReadAdapter(adapter)); }
             catch (Exception ex)
             {
                 _log.Error($"DNS adapter properties: {adapter.Name}", ex);
-                continue;
             }
-
-            bool supportsIpv4 = false, supportsIpv6 = false;
-            try { supportsIpv4 = adapter.Supports(NetworkInterfaceComponent.IPv4); } catch { }
-            try { supportsIpv6 = adapter.Supports(NetworkInterfaceComponent.IPv6); } catch { }
-
-            var dns = SafeList(() => props.DnsAddresses);
-            var unicast = SafeList(() => props.UnicastAddresses).Select(a => a.Address).Where(a => a is not null).ToList();
-            var gateways = SafeList(() => props.GatewayAddresses).Select(g => g.Address).Where(a => a is not null).ToList();
-
-            adapters.Add(new DnsAdapter
-            {
-                Id = adapter.Id,
-                Name = adapter.Name,
-                Description = adapter.Description,
-                InterfaceType = adapter.NetworkInterfaceType,
-                Status = adapter.OperationalStatus,
-                Ipv4DnsServers = DnsLogic.FormatAddresses(dns, AddressFamily.InterNetwork),
-                Ipv6DnsServers = DnsLogic.FormatAddresses(dns, AddressFamily.InterNetworkV6),
-                GatewayAddresses = FormatGateways(gateways),
-                HasIpv4 = supportsIpv4,
-                HasIpv6 = supportsIpv6,
-                HasUsableIpv6 = supportsIpv6 && DnsLogic.HasUsableIpv6(adapter.OperationalStatus, unicast, gateways),
-            });
         }
 
         return adapters
@@ -90,47 +85,124 @@ public sealed class DnsService
             .ToList();
     }
 
-    /// <summary>
-    /// Applies a DNS profile via netsh. Runs each planned step in order and stops at the first
-    /// failure, returning the exact netsh text so the user can see what went wrong.
-    /// </summary>
-    public async Task<(bool Success, string Message)> ApplyProfileAsync(DnsAdapter adapter, DnsProfile profile)
+    private DnsAdapter ReadAdapter(NetworkInterface adapter)
     {
-        var plan = DnsLogic.PlanApply(adapter, profile);
-        if (plan.Error is not null) return (false, plan.Error);
-
-        var done = new List<string>();
-        foreach (var step in plan.Steps)
+        var props = adapter.GetIPProperties();
+        var supportsIpv4 = adapter.Supports(NetworkInterfaceComponent.IPv4);
+        var supportsIpv6 = adapter.Supports(NetworkInterfaceComponent.IPv6);
+        var dns = props.DnsAddresses;
+        var gateways = props.GatewayAddresses.Select(g => g.Address).ToList();
+        var unicast = props.UnicastAddresses.Select(a => a.Address);
+        return new DnsAdapter
         {
-            var result = await RunNetshAsync(step.Args);
-            if (!result.Success)
+            Id = adapter.Id,
+            Name = adapter.Name,
+            Description = adapter.Description,
+            InterfaceType = adapter.NetworkInterfaceType,
+            Status = adapter.OperationalStatus,
+            Ipv4 = new(DnsLogic.FormatAddresses(dns, AddressFamily.InterNetwork),
+                supportsIpv4 ? ReadManualServers(adapter.Id, AddressFamily.InterNetwork) : null),
+            Ipv6 = new(DnsLogic.FormatAddresses(dns, AddressFamily.InterNetworkV6),
+                supportsIpv6 ? ReadManualServers(adapter.Id, AddressFamily.InterNetworkV6) : null),
+            GatewayAddresses = FormatGateways(gateways),
+            HasIpv4 = supportsIpv4,
+            HasIpv6 = supportsIpv6,
+            HasUsableIpv6 = supportsIpv6 && DnsLogic.HasUsableIpv6(adapter.OperationalStatus, unicast, gateways),
+        };
+    }
+
+    // IP address assignment and DNS assignment are independent. Check the per-family
+    // DNS override, even when DHCP happens to supply the same servers as the profile.
+    private string? ReadManualServers(string id, AddressFamily family)
+    {
+        if (!Guid.TryParse(id, out var guid)) return null;
+        var stack = family == AddressFamily.InterNetwork ? "Tcpip" : "Tcpip6";
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(
+                $@"SYSTEM\CurrentControlSet\Services\{stack}\Parameters\Interfaces\{guid:B}");
+            if (key is null) return null;
+            var value = key.GetValue("NameServer", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (value is null && !key.GetValueNames().Contains("NameServer", StringComparer.OrdinalIgnoreCase))
+                return string.Empty;
+            return DnsLogic.ParseManualServers(value, family);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not read {stack} DNS settings: {ex.Message}");
+            return null;
+        }
+    }
+
+    // One scan after confirmation and one after every attempt. Each readback is
+    // also the preflight for the next step and the final one feeds the grid.
+    internal async Task<DnsApplyResult> ApplyProfileAsync(DnsApplyPlan plan)
+    {
+        if (plan.Error is not null) return new(false, plan.Error, null);
+
+        string? failure = null;
+        for (var completed = 0; ; completed++)
+        {
+            IReadOnlyList<DnsAdapter> adapters;
+            try { adapters = await Task.Run(GetAdapters); }
+            catch (Exception ex)
             {
-                var prefix = done.Count == 0 ? string.Empty : $" (already applied: {string.Join(", ", done)})";
-                return (false, $"{step.Label} failed{prefix}: {result.Message}");
+                _log.Error("Check DNS settings", ex);
+                return Failed($"{failure} Could not read DNS settings. Refresh to check the adapter.".Trim(), null, completed);
             }
-            done.Add(step.Label);
+
+            failure ??= DnsLogic.VerifySnapshot(plan, adapters, completed);
+            if (failure is not null) return Failed(failure, adapters, completed);
+            if (completed == plan.Steps.Count)
+                return new(true, DnsLogic.DescribeSuccess(plan), adapters);
+
+            var step = plan.Steps[completed];
+            try
+            {
+                var result = await RunToolAsync("netsh.exe", step.Args);
+                if (!result.Success) failure = $"{step.Label} failed. {result.Message}";
+            }
+            catch (Exception ex)
+            {
+                _log.Error(step.Label, ex);
+                failure = $"{step.Label} failed. {ex.Message}";
+            }
         }
 
-        return (true, DnsLogic.DescribeSuccess(adapter, profile, plan));
+        DnsApplyResult Failed(string reason, IReadOnlyList<DnsAdapter>? adapters, int attempts)
+        {
+            var outcome = attempts == 0 ? "No commands were run." : "DNS may have changed.";
+            if (attempts > 0 && adapters is not null) outcome += " Check the current settings.";
+            return new(false, $"'{plan.Adapter.Name}' · {reason} {outcome}", adapters);
+        }
     }
 
     public async Task<(bool Success, string Message)> FlushDnsAsync()
     {
-        var result = await RunProcessAsync(SystemTool("ipconfig.exe"), "/flushdns");
-        if (result.ExitCode == 0) return (true, "DNS resolver cache flushed.");
-        var message = FirstNonEmpty(result.Error, result.Output);
-        return (false, string.IsNullOrWhiteSpace(message) ? $"ipconfig exited with code {result.ExitCode}." : message);
+        var result = await RunToolAsync("ipconfig.exe", "/flushdns");
+        return result.Success ? (true, "DNS resolver cache flushed.") : result;
     }
 
-    private async Task<(bool Success, string Message)> RunNetshAsync(params string[] args)
+    private async Task<(bool Success, string Message)> RunToolAsync(string exe, params string[] args)
     {
-        var result = await RunProcessAsync(SystemTool("netsh.exe"), args);
-        if (result.ExitCode == 0) return (true, result.Output.Trim());
-        var message = FirstNonEmpty(result.Error, result.Output);
-        return (false, string.IsNullOrWhiteSpace(message) ? $"netsh exited with code {result.ExitCode}." : message);
+        using var timeout = new CancellationTokenSource(_processTimeout);
+        try
+        {
+            var result = await _runProcess(Path.Combine(Environment.SystemDirectory, exe), args, timeout.Token);
+            if (result.ExitCode == 0) return (true, string.Empty);
+            var message = FirstNonEmpty(result.Error, result.Output);
+            return (false, message.Length == 0 ? $"{exe} exited with code {result.ExitCode}." : message);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            var message = $"{exe} timed out after {_processTimeout.TotalSeconds:0.###} seconds.";
+            _log.Warn(message);
+            return (false, message);
+        }
     }
 
-    private async Task<(int ExitCode, string Output, string Error)> RunProcessAsync(string fileName, params string[] args)
+    private async Task<(int ExitCode, string Output, string Error)> RunProcessAsync(
+        string fileName, string[] args, CancellationToken token)
     {
         var psi = new ProcessStartInfo(fileName)
         {
@@ -154,18 +226,17 @@ public sealed class DnsService
 
         using (process)
         {
-            var outputTask = process.StandardOutput.ReadToEndAsync();
-            var errorTask = process.StandardError.ReadToEndAsync();
-            using var cts = new CancellationTokenSource(ProcessTimeout);
+            var outputTask = process.StandardOutput.ReadToEndAsync(token);
+            var errorTask = process.StandardError.ReadToEndAsync(token);
             try
             {
-                await process.WaitForExitAsync(cts.Token);
+                // Include redirected pipes in the deadline, even if a child keeps one open.
+                await Task.WhenAll(process.WaitForExitAsync(token), outputTask, errorTask).WaitAsync(token);
             }
             catch (OperationCanceledException)
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                _log.Warn($"{Path.GetFileName(fileName)} {string.Join(' ', args)} timed out after {ProcessTimeout.TotalSeconds:0}s.");
-                return (-2, string.Empty, $"{Path.GetFileName(fileName)} did not finish within {ProcessTimeout.TotalSeconds:0} seconds.");
+                throw;
             }
             var output = await outputTask;
             var error = await errorTask;
@@ -173,18 +244,6 @@ public sealed class DnsService
                 _log.Warn($"{Path.GetFileName(fileName)} {string.Join(' ', args)} exited {process.ExitCode}: {FirstNonEmpty(error, output)}");
             return (process.ExitCode, output, error);
         }
-    }
-
-    /// <summary>Full path under the Windows system directory so a broken PATH cannot hide the tool.</summary>
-    private static string SystemTool(string exe)
-    {
-        try
-        {
-            var candidate = Path.Combine(Environment.SystemDirectory, exe);
-            if (File.Exists(candidate)) return candidate;
-        }
-        catch { }
-        return exe;
     }
 
     private static string FirstNonEmpty(string a, string b) =>
@@ -202,12 +261,6 @@ public sealed class DnsService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         return list.Count == 0 ? "-" : string.Join(", ", list);
-    }
-
-    private static List<T> SafeList<T>(Func<IEnumerable<T>> get)
-    {
-        try { return get().ToList(); }
-        catch { return new List<T>(); }
     }
 
     private static Encoding? ResolveConsoleEncoding()

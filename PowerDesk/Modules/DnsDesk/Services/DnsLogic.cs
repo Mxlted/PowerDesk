@@ -9,19 +9,25 @@ using PowerDesk.Modules.DnsDesk.Models;
 namespace PowerDesk.Modules.DnsDesk.Services;
 
 /// <summary>A single netsh invocation planned by <see cref="DnsLogic.PlanApply"/>.</summary>
-internal sealed record NetshStep(string Label, string[] Args);
+internal sealed record NetshStep(string Label, string[] Args, AddressFamily Family, string ExpectedManual);
 
 /// <summary>
 /// The pure result of planning a DNS profile change: which netsh calls to run, which stacks
 /// they touch, and human-readable notes about stacks that were intentionally skipped.
 /// </summary>
-internal sealed class DnsApplyPlan
+internal sealed class DnsApplyPlan(DnsAdapter adapter, DnsProfile profile)
 {
+    public DnsAdapter Adapter { get; } = adapter;
+    public DnsProfile Profile { get; } = profile;
     public List<NetshStep> Steps { get; } = new();
-    public List<string> AppliedStacks { get; } = new();
+    public List<AddressFamily> TargetFamilies { get; } = new();
     public List<string> Notes { get; } = new();
-    /// <summary>Non-null when nothing can be applied; explains why.</summary>
+    public string Ipv4Preview { get; set; } = string.Empty;
+    public string Ipv6Preview { get; set; } = string.Empty;
     public string? Error { get; set; }
+    public string Confirmation =>
+        $"Apply '{Profile.Name}' to '{Adapter.Name}'?\n\n{Ipv4Preview}\n\n{Ipv6Preview}\n\n" +
+        "Changing DNS can interrupt access to websites and local services.";
 }
 
 /// <summary>
@@ -77,6 +83,21 @@ internal static class DnsLogic
         return list.Count == 0 ? "-" : string.Join(", ", list);
     }
 
+    // The per-interface NameServer value can use spaces or commas. Preserve order,
+    // and never interpret unreadable data as a request for automatic DNS.
+    public static string? ParseManualServers(object? value, AddressFamily family)
+    {
+        if (value is not string text) return null;
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var servers = new List<string>();
+        foreach (var part in text.Split([',', ' '], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!IPAddress.TryParse(part, out var ip) || ip.AddressFamily != family) return null;
+            servers.Add(ip.ToString());
+        }
+        return servers.Count > 0 ? string.Join(", ", servers) : null;
+    }
+
     /// <summary>
     /// Strict parse of a DNS server address for the given family. Rejects shorthand IPv4
     /// ("1.1"), ports, zone ids, unspecified, multicast and broadcast addresses.
@@ -100,7 +121,8 @@ internal static class DnsLogic
             return false;
         }
 
-        if (!IPAddress.TryParse(value, out var parsed) || parsed.AddressFamily != family)
+        if (value.Contains('[') || value.Contains(']') ||
+            !IPAddress.TryParse(value, out var parsed) || parsed.AddressFamily != family)
         {
             error = family == AddressFamily.InterNetwork
                 ? $"'{value}' is not a valid IPv4 address."
@@ -111,7 +133,8 @@ internal static class DnsLogic
         if (family == AddressFamily.InterNetwork)
         {
             var parts = value.Split('.');
-            if (parts.Length != 4 || parts.Any(p => p.Length == 0 || p.Length > 3 || !p.All(char.IsAsciiDigit)))
+            if (parts.Length != 4 || parts.Any(p => p.Length == 0 || p.Length > 3 ||
+                (p.Length > 1 && p[0] == '0') || !p.All(char.IsAsciiDigit)))
             {
                 error = $"'{value}' is not a valid dotted IPv4 address.";
                 return false;
@@ -150,10 +173,10 @@ internal static class DnsLogic
         var errors = new List<string>();
         if (profile.UseDhcp) return errors;
 
-        Check(profile.Ipv4Primary, AddressFamily.InterNetwork, "IPv4 primary");
-        Check(profile.Ipv4Secondary, AddressFamily.InterNetwork, "IPv4 secondary");
-        Check(profile.Ipv6Primary, AddressFamily.InterNetworkV6, "IPv6 primary");
-        Check(profile.Ipv6Secondary, AddressFamily.InterNetworkV6, "IPv6 secondary");
+        var primary4 = Check(profile.Ipv4Primary, AddressFamily.InterNetwork, "IPv4 primary");
+        var secondary4 = Check(profile.Ipv4Secondary, AddressFamily.InterNetwork, "IPv4 secondary");
+        var primary6 = Check(profile.Ipv6Primary, AddressFamily.InterNetworkV6, "IPv6 primary");
+        var secondary6 = Check(profile.Ipv6Secondary, AddressFamily.InterNetworkV6, "IPv6 secondary");
 
         if (string.IsNullOrWhiteSpace(profile.Ipv4Primary) && !string.IsNullOrWhiteSpace(profile.Ipv4Secondary))
             errors.Add("IPv4 secondary requires an IPv4 primary address.");
@@ -161,124 +184,150 @@ internal static class DnsLogic
             errors.Add("IPv6 secondary requires an IPv6 primary address.");
         if (string.IsNullOrWhiteSpace(profile.Ipv4Primary) && string.IsNullOrWhiteSpace(profile.Ipv6Primary))
             errors.Add("Enter at least one primary DNS address.");
-        if (!string.IsNullOrWhiteSpace(profile.Ipv4Primary) &&
-            string.Equals(profile.Ipv4Primary.Trim(), profile.Ipv4Secondary.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (primary4?.Equals(secondary4) == true)
             errors.Add("IPv4 primary and secondary must differ.");
-        if (!string.IsNullOrWhiteSpace(profile.Ipv6Primary) &&
-            string.Equals(profile.Ipv6Primary.Trim(), profile.Ipv6Secondary.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (primary6?.Equals(secondary6) == true)
             errors.Add("IPv6 primary and secondary must differ.");
         return errors;
 
-        void Check(string value, AddressFamily family, string label)
+        IPAddress? Check(string value, AddressFamily family, string label)
         {
-            if (string.IsNullOrWhiteSpace(value)) return;
-            if (!TryParseAddress(value, family, out _, out var error)) errors.Add($"{label}: {error}");
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            if (TryParseAddress(value, family, out var ip, out var error)) return ip;
+            errors.Add($"{label} — {error}");
+            return null;
         }
     }
 
-    /// <summary>Returns a copy of the profile with every address trimmed (and IPv6 brackets removed).</summary>
+    /// <summary>Use the same canonical addresses in previews, netsh arguments and readback.</summary>
     public static DnsProfile Normalize(DnsProfile profile) => new()
     {
         Name = profile.Name,
         UseDhcp = profile.UseDhcp,
         IsCustom = profile.IsCustom,
-        Ipv4Primary = Clean(profile.Ipv4Primary),
-        Ipv4Secondary = Clean(profile.Ipv4Secondary),
-        Ipv6Primary = Clean(profile.Ipv6Primary),
-        Ipv6Secondary = Clean(profile.Ipv6Secondary),
+        Ipv4Primary = Clean(profile.Ipv4Primary, AddressFamily.InterNetwork),
+        Ipv4Secondary = Clean(profile.Ipv4Secondary, AddressFamily.InterNetwork),
+        Ipv6Primary = Clean(profile.Ipv6Primary, AddressFamily.InterNetworkV6),
+        Ipv6Secondary = Clean(profile.Ipv6Secondary, AddressFamily.InterNetworkV6),
     };
 
-    private static string Clean(string? value)
-    {
-        var v = (value ?? string.Empty).Trim();
-        if (v.StartsWith('[') && v.EndsWith(']')) v = v[1..^1];
-        return v;
-    }
+    private static string Clean(string? value, AddressFamily family) =>
+        TryParseAddress(value, family, out var address, out _) ? address!.ToString() : value?.Trim() ?? string.Empty;
 
-    /// <summary>
-    /// Plans the netsh calls needed to apply <paramref name="profile"/> to <paramref name="adapter"/>.
-    /// IPv6 is only configured when the adapter has a usable IPv6 route; the reason for any skipped
-    /// stack is recorded in <see cref="DnsApplyPlan.Notes"/>. The adapter name is passed as a single
-    /// "name=..." argument so names with spaces, quotes or unicode survive process quoting intact.
-    /// </summary>
+    private static string FamilyLabel(AddressFamily family) =>
+        family == AddressFamily.InterNetwork ? "IPv4" : "IPv6";
+
     public static DnsApplyPlan PlanApply(DnsAdapter adapter, DnsProfile profile)
     {
-        var plan = new DnsApplyPlan();
+        profile = Normalize(profile);
+        var plan = new DnsApplyPlan(adapter, profile);
+        var errors = ValidateProfile(profile);
+        if (errors.Count > 0) plan.Error = string.Join(" ", errors);
+        if (string.IsNullOrWhiteSpace(adapter.Id) || string.IsNullOrWhiteSpace(adapter.Name))
+            plan.Error = "Cannot identify this adapter. Refresh and select it again.";
+
         var name = $"name={adapter.Name}";
+        plan.Ipv4Preview = PlanFamily(AddressFamily.InterNetwork, adapter.HasIpv4, adapter.Ipv4,
+            profile.Ipv4Primary, profile.Ipv4Secondary);
+        plan.Ipv6Preview = PlanFamily(AddressFamily.InterNetworkV6, adapter.HasIpv6, adapter.Ipv6,
+            profile.Ipv6Primary, profile.Ipv6Secondary);
 
-        if (profile.UseDhcp)
-        {
-            if (adapter.HasIpv4)
-            {
-                plan.Steps.Add(new NetshStep("IPv4 DNS to automatic",
-                    new[] { "interface", "ipv4", "set", "dnsservers", name, "source=dhcp" }));
-                plan.AppliedStacks.Add("IPv4");
-            }
-            if (adapter.HasIpv6)
-            {
-                plan.Steps.Add(new NetshStep("IPv6 DNS to automatic",
-                    new[] { "interface", "ipv6", "set", "dnsservers", name, "source=dhcp" }));
-                plan.AppliedStacks.Add("IPv6");
-            }
-            if (plan.Steps.Count == 0)
-                plan.Error = $"'{adapter.Name}' has no IPv4 or IPv6 stack to configure.";
-            return plan;
-        }
-
-        if (adapter.HasIpv4 && !string.IsNullOrWhiteSpace(profile.Ipv4Primary))
-        {
-            plan.Steps.Add(new NetshStep("IPv4 primary DNS",
-                new[] { "interface", "ipv4", "set", "dnsservers", name, "source=static", $"address={profile.Ipv4Primary}", "register=primary", "validate=no" }));
-            if (!string.IsNullOrWhiteSpace(profile.Ipv4Secondary))
-                plan.Steps.Add(new NetshStep("IPv4 secondary DNS",
-                    new[] { "interface", "ipv4", "add", "dnsservers", name, $"address={profile.Ipv4Secondary}", "index=2", "validate=no" }));
-            plan.AppliedStacks.Add("IPv4");
-        }
-        else if (adapter.HasIpv4)
-        {
-            plan.Notes.Add("IPv4 skipped: profile has no IPv4 DNS");
-        }
-
-        if (adapter.HasUsableIpv6 && !string.IsNullOrWhiteSpace(profile.Ipv6Primary))
-        {
-            plan.Steps.Add(new NetshStep("IPv6 primary DNS",
-                new[] { "interface", "ipv6", "set", "dnsservers", name, "source=static", $"address={profile.Ipv6Primary}", "register=primary", "validate=no" }));
-            if (!string.IsNullOrWhiteSpace(profile.Ipv6Secondary))
-                plan.Steps.Add(new NetshStep("IPv6 secondary DNS",
-                    new[] { "interface", "ipv6", "add", "dnsservers", name, $"address={profile.Ipv6Secondary}", "index=2", "validate=no" }));
-            plan.AppliedStacks.Add("IPv6");
-        }
-        else if (adapter.HasIpv6)
-        {
-            plan.Notes.Add(adapter.HasUsableIpv6
-                ? "IPv6 skipped: profile has no IPv6 DNS"
-                : "IPv6 skipped: adapter has no usable IPv6 route");
-        }
-
-        if (plan.Steps.Count == 0)
-            plan.Error = $"'{adapter.Name}' has no usable IP stack matching the '{profile.Name}' profile.";
+        if (plan.Error is not null)
+            plan.Steps.Clear();
+        else if (plan.Steps.Count == 0)
+            plan.Error = plan.TargetFamilies.Count > 0
+                ? "DNS already matches this profile."
+                : $"'{adapter.Name}' has no usable IP stack matching the '{profile.Name}' profile.";
         return plan;
+
+        string PlanFamily(AddressFamily family, bool supported, DnsServers current, string primary, string secondary)
+        {
+            var label = FamilyLabel(family);
+            var stack = family == AddressFamily.InterNetwork ? "ipv4" : "ipv6";
+            if (!supported) return $"{label} unavailable on this adapter.";
+            var before = $"{label} now · {current.Description}\n";
+            if (errors.Count > 0) return before + "Check the profile addresses.";
+            if (!profile.UseDhcp && (primary.Length == 0 || (family == AddressFamily.InterNetworkV6 && !adapter.HasUsableIpv6)))
+            {
+                var note = primary.Length == 0 ? $"{label} skipped because the profile has no {label} DNS servers"
+                    : "IPv6 skipped because the adapter has no usable IPv6 route";
+                plan.Notes.Add(note);
+                return before + note;
+            }
+
+            var target = profile.UseDhcp ? string.Empty : secondary.Length == 0 ? primary : $"{primary}, {secondary}";
+            if (current.Manual is null)
+                plan.Error ??= $"Cannot read the {label} DNS setting. Refresh before applying.";
+            plan.TargetFamilies.Add(family);
+            if (current.Matches(target)) return before + "Already matches this profile.";
+
+            if (profile.UseDhcp)
+            {
+                plan.Steps.Add(new NetshStep($"{label} DNS to automatic",
+                    ["interface", stack, "set", "dnsservers", name, "source=dhcp"], family, target));
+                return before + "After · Automatic (DHCP)";
+            }
+
+            plan.Steps.Add(new NetshStep($"{label} primary DNS",
+                ["interface", stack, "set", "dnsservers", name, "source=static", $"address={primary}", "register=primary", "validate=no"],
+                family, primary));
+            if (secondary.Length > 0)
+                plan.Steps.Add(new NetshStep($"{label} secondary DNS",
+                    ["interface", stack, "add", "dnsservers", name, $"address={secondary}", "index=2", "validate=no"],
+                    family, target));
+            return before + $"After · {target} (manual)";
+        }
+    }
+
+    // The command uses the alias, while the grid tracks the adapter by id. Both
+    // must still identify one and the same adapter for every step of the plan.
+    public static string? VerifySnapshot(DnsApplyPlan plan, IReadOnlyList<DnsAdapter> adapters, int completed)
+    {
+        var before = plan.Adapter;
+        var matches = adapters.Where(a => string.Equals(a.Id, before.Id, StringComparison.OrdinalIgnoreCase) ||
+                                          string.Equals(a.Name, before.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count != 1 || !string.Equals(matches[0].Id, before.Id, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(matches[0].Name, before.Name, StringComparison.OrdinalIgnoreCase))
+            return $"Cannot confirm the identity of '{before.Name}'. Select the adapter again.";
+
+        var live = matches[0];
+        if (live.InterfaceType != before.InterfaceType || live.Status != before.Status ||
+            live.HasIpv4 != before.HasIpv4 || live.HasIpv6 != before.HasIpv6 ||
+            (!plan.Profile.UseDhcp && live.HasUsableIpv6 != before.HasUsableIpv6))
+            return $"The network status or IP support on '{before.Name}' changed. Review the adapter again.";
+
+        foreach (var family in plan.TargetFamilies)
+        {
+            var label = FamilyLabel(family);
+            var original = family == AddressFamily.InterNetwork ? before.Ipv4 : before.Ipv6;
+            var current = family == AddressFamily.InterNetwork ? live.Ipv4 : live.Ipv6;
+            var last = plan.Steps.Take(completed).LastOrDefault(s => s.Family == family);
+            if (last is null)
+            {
+                if (original != current) return $"{label} DNS changed since the preview. Review the new settings.";
+                continue;
+            }
+            if (current.Matches(last.ExpectedManual)) continue;
+            var expected = last.ExpectedManual.Length == 0 ? "automatic DNS" : last.ExpectedManual;
+            return $"Could not verify {label} DNS. Expected {expected}. Windows reports {current.Description}.";
+        }
+        return null;
     }
 
     /// <summary>Success message summarising what was applied and what was skipped.</summary>
-    public static string DescribeSuccess(DnsAdapter adapter, DnsProfile profile, DnsApplyPlan plan)
+    public static string DescribeSuccess(DnsApplyPlan plan)
     {
-        var stacks = string.Join(" + ", plan.AppliedStacks);
-        if (profile.UseDhcp)
-            return $"DNS set to automatic ({stacks}) on '{adapter.Name}'.";
-        var notes = plan.Notes.Count == 0 ? string.Empty : $" ({string.Join("; ", plan.Notes)})";
-        return $"Applied '{profile.Name}' to '{adapter.Name}': {stacks}.{notes}";
+        var stacks = string.Join(" + ", plan.TargetFamilies.Select(FamilyLabel));
+        if (plan.Profile.UseDhcp)
+            return $"DNS set to automatic ({stacks}) on '{plan.Adapter.Name}'.";
+        var notes = plan.Notes.Count == 0 ? string.Empty : $" {string.Join(". ", plan.Notes)}.";
+        return $"Verified '{plan.Profile.Name}' DNS on '{plan.Adapter.Name}' ({stacks}).{notes}";
     }
 
-    /// <summary>Picks the adapter to keep selected after a refresh: same id if still present, else the first.</summary>
+    /// <summary>Pick the first row initially. Never substitute another adapter for a lost selection.</summary>
     public static DnsAdapter? SelectAfterRefresh(IReadOnlyList<DnsAdapter> adapters, string? previousId)
     {
-        if (adapters.Count == 0) return null;
-        if (!string.IsNullOrEmpty(previousId))
-        {
-            var match = adapters.FirstOrDefault(a => string.Equals(a.Id, previousId, StringComparison.OrdinalIgnoreCase));
-            if (match is not null) return match;
-        }
-        return adapters[0];
+        if (previousId is null) return adapters.FirstOrDefault();
+        return adapters.FirstOrDefault(a => string.Equals(a.Id, previousId, StringComparison.OrdinalIgnoreCase));
     }
 }

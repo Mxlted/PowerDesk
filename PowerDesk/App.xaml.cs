@@ -128,7 +128,7 @@ public partial class App : Application
         Modules.Register(WindowSizerModule);
         Modules.Register(StartupPilotModule);
         Modules.Register(new MonitorDeskModule(Logger, Storage, Status, RecentActions));
-        Modules.Register(new DnsDeskModule(Logger, Status, RecentActions, Permissions));
+        Modules.Register(new DnsDeskModule(Logger, Status, RecentActions, Permissions, Confirm));
         Modules.Register(new HashDeskModule(Logger, Status, RecentActions));
         Modules.Register(new HostProfilesModule(Logger, Storage, Status, RecentActions, Permissions, Confirm));
         Modules.Register(new ColorPickerModule(Logger, Status));

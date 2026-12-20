@@ -19,8 +19,10 @@ public sealed partial class DnsDeskViewModel : ObservableObject
     private readonly StatusService _status;
     private readonly RecentActionsService _recent;
     private readonly PermissionService _permissions;
+    private readonly IConfirmationService _confirm;
     private readonly DnsService _dns;
-    private int _refreshing;
+    private DnsApplyPlan? _plan;
+    private string? _lastAdapterId;
 
     public ObservableCollection<DnsAdapter> Adapters { get; } = new();
     public ObservableCollection<DnsProfile> Profiles { get; } = new()
@@ -62,11 +64,9 @@ public sealed partial class DnsDeskViewModel : ObservableObject
     };
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ApplyProfileCommand))]
     private DnsAdapter? _selectedAdapter;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ApplyProfileCommand))]
     [NotifyPropertyChangedFor(nameof(IsCustomProfile))]
     private DnsProfile? _selectedProfile;
 
@@ -76,30 +76,47 @@ public sealed partial class DnsDeskViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
     private bool _isBusy;
 
-    [ObservableProperty] private DateTime? _lastRefresh;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyMessage))]
+    private DateTime? _lastRefresh;
+
+    [ObservableProperty] private string? _warning;
 
     [ObservableProperty] private string _customIpv4Primary = string.Empty;
     [ObservableProperty] private string _customIpv4Secondary = string.Empty;
     [ObservableProperty] private string _customIpv6Primary = string.Empty;
     [ObservableProperty] private string _customIpv6Secondary = string.Empty;
 
-    public bool IsAdmin => _permissions.IsAdministrator;
+    public bool IsAdmin { get; }
     public bool IsCustomProfile => SelectedProfile?.IsCustom == true;
     public int AdapterCount => Adapters.Count;
     public int OnlineCount => Adapters.Count(a => a.IsUp);
     public bool HasAdapters => Adapters.Count > 0;
+    public string EmptyMessage => LastRefresh is null ? "Adapter information unavailable" : "No network adapters found";
+    public string? Ipv4Preview => _plan?.Ipv4Preview;
+    public string? Ipv6Preview => _plan?.Ipv6Preview;
+    public string? PreviewNotice => _plan?.Error;
 
     public DnsDeskViewModel(
         ILogger log,
         StatusService status,
         RecentActionsService recent,
-        PermissionService permissions)
+        PermissionService permissions,
+        IConfirmationService confirm)
+        : this(log, status, recent, permissions, confirm, new DnsService(log), permissions.IsAdministrator)
+    {
+    }
+
+    internal DnsDeskViewModel(ILogger log, StatusService status, RecentActionsService recent,
+        PermissionService permissions, IConfirmationService confirm, DnsService dns, bool isAdmin)
     {
         _log = log;
         _status = status;
         _recent = recent;
         _permissions = permissions;
-        _dns = new DnsService(log);
+        _confirm = confirm;
+        _dns = dns;
+        IsAdmin = isAdmin;
         SelectedProfile = Profiles.FirstOrDefault();
     }
 
@@ -113,95 +130,117 @@ public sealed partial class DnsDeskViewModel : ObservableObject
 
     private async Task RefreshCoreAsync(bool announce)
     {
-        // Adapter enumeration can take a noticeable time; keep the UI responsive and skip overlapping scans.
-        if (Interlocked.Exchange(ref _refreshing, 1) == 1) return;
+        if (IsBusy) return;
         IsBusy = true;
         try
         {
-            var adapters = await Task.Run(() => _dns.GetAdapters());
-            UiDispatcher.Invoke(() => ApplyAdapters(adapters));
+            var adapters = await Task.Run(_dns.GetAdapters);
+            ApplyAdapters(adapters);
+            Warning = null;
             if (announce)
                 _status.Set($"DnsDesk found {adapters.Count} adapter(s), {adapters.Count(a => a.IsUp)} online.", StatusKind.Success);
         }
         catch (Exception ex)
         {
             _log.Error("DnsDesk refresh", ex);
-            _status.Set($"DnsDesk refresh failed: {ex.Message}", StatusKind.Error);
+            ApplyAdapters(null);
+            Warning = $"Could not load DNS settings. {ex.Message} Refresh to try again.";
+            _status.Set(Warning, StatusKind.Error);
         }
         finally
         {
             IsBusy = false;
-            Interlocked.Exchange(ref _refreshing, 0);
         }
     }
 
-    private void ApplyAdapters(IReadOnlyList<DnsAdapter> adapters)
+    private void ApplyAdapters(IReadOnlyList<DnsAdapter>? adapters)
     {
-        var previous = SelectedAdapter?.Id;
+        SelectedAdapter = null;
         Adapters.Clear();
-        foreach (var adapter in adapters) Adapters.Add(adapter);
-        SelectedAdapter = DnsLogic.SelectAfterRefresh(adapters, previous);
-        LastRefresh = DateTime.Now;
+        if (adapters is not null)
+        {
+            foreach (var adapter in adapters) Adapters.Add(adapter);
+            SelectedAdapter = DnsLogic.SelectAfterRefresh(adapters, _lastAdapterId);
+        }
+        LastRefresh = adapters is null ? null : DateTime.Now;
         OnPropertyChanged(nameof(AdapterCount));
         OnPropertyChanged(nameof(OnlineCount));
         OnPropertyChanged(nameof(HasAdapters));
     }
 
-    private bool CanApplyProfile() => !IsBusy && IsAdmin && SelectedAdapter is not null && SelectedProfile is not null;
+    partial void OnSelectedAdapterChanged(DnsAdapter? value)
+    {
+        // Keep the target across a failed scan or a temporary disconnect.
+        if (value is not null) _lastAdapterId = value.Id;
+        UpdatePreview();
+    }
+
+    partial void OnSelectedProfileChanged(DnsProfile? value) => UpdatePreview();
+    partial void OnCustomIpv4PrimaryChanged(string value) => UpdatePreview();
+    partial void OnCustomIpv4SecondaryChanged(string value) => UpdatePreview();
+    partial void OnCustomIpv6PrimaryChanged(string value) => UpdatePreview();
+    partial void OnCustomIpv6SecondaryChanged(string value) => UpdatePreview();
+
+    private void UpdatePreview()
+    {
+        _plan = SelectedAdapter is null || SelectedProfile is null
+            ? null : DnsLogic.PlanApply(SelectedAdapter, BuildEffectiveProfile());
+        OnPropertyChanged(nameof(Ipv4Preview));
+        OnPropertyChanged(nameof(Ipv6Preview));
+        OnPropertyChanged(nameof(PreviewNotice));
+        ApplyProfileCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanApplyProfile() => !IsBusy && IsAdmin && _plan is { Error: null };
 
     [RelayCommand(CanExecute = nameof(CanApplyProfile))]
     private async Task ApplyProfileAsync()
     {
-        var adapter = SelectedAdapter;
-        if (adapter is null)
-        {
-            _status.Set("Select a network adapter first.", StatusKind.Warning);
-            return;
-        }
-        if (SelectedProfile is null)
-        {
-            _status.Set("Select a DNS profile first.", StatusKind.Warning);
-            return;
-        }
+        if (IsBusy) return;
         if (!IsAdmin)
         {
             _status.Set("Administrator privileges are required to change DNS settings.", StatusKind.Warning);
             return;
         }
 
-        var profile = BuildEffectiveProfile();
-        var errors = DnsLogic.ValidateProfile(profile);
-        if (errors.Count > 0)
+        var plan = _plan;
+        if (plan is null || plan.Error is not null)
         {
-            _status.Set($"Cannot apply '{profile.Name}': {string.Join(" ", errors)}", StatusKind.Warning);
+            _status.Set(plan?.Error ?? "Select an adapter and a DNS profile first.", StatusKind.Warning);
             return;
         }
 
-        string message;
-        StatusKind kind;
         IsBusy = true;
         try
         {
-            var result = await _dns.ApplyProfileAsync(adapter, profile);
-            message = result.Message;
-            kind = result.Success ? StatusKind.Success : StatusKind.Error;
-            if (result.Success) _recent.Add("DnsDesk", $"Applied {profile.Name} DNS to {adapter.Name}.");
+            if (!_confirm.Confirm(plan.Confirmation, "Apply DNS profile", destructive: true))
+            {
+                _status.Set("DNS change cancelled.");
+                return;
+            }
+            if (_plan != plan)
+            {
+                _status.Set("The selection changed. Review the DNS settings again.", StatusKind.Warning);
+                return;
+            }
+
+            var result = await _dns.ApplyProfileAsync(plan);
+            ApplyAdapters(result.Adapters);
+            Warning = result.Success ? null : result.Message;
+            _status.Set(result.Message, result.Success ? StatusKind.Success : StatusKind.Error);
+            if (result.Success) _recent.Add("DnsDesk", result.Message);
         }
         catch (Exception ex)
         {
             _log.Error("Apply DNS profile", ex);
-            message = $"DNS profile change failed: {ex.Message}";
-            kind = StatusKind.Error;
+            ApplyAdapters(null);
+            Warning = $"DNS profile change failed. {ex.Message} Refresh to check the adapter.";
+            _status.Set(Warning, StatusKind.Error);
         }
         finally
         {
             IsBusy = false;
         }
-
-        // Re-read adapter state so the grid reflects whatever netsh actually applied (even on a
-        // partial failure), then surface the apply outcome rather than the refresh message.
-        await RefreshAsync();
-        _status.Set(message, kind);
     }
 
     private bool CanFlushDns() => !IsBusy;
@@ -209,6 +248,7 @@ public sealed partial class DnsDeskViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanFlushDns))]
     private async Task FlushDnsAsync()
     {
+        if (IsBusy) return;
         IsBusy = true;
         try
         {

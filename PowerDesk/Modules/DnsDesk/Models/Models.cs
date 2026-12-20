@@ -2,15 +2,33 @@ using System.Net.NetworkInformation;
 
 namespace PowerDesk.Modules.DnsDesk.Models;
 
-public sealed class DnsAdapter
+// Windows can return the same active addresses in either mode. An empty manual
+// list means automatic DNS. A null list means the setting couldn't be read.
+internal sealed record DnsServers(string Active, string? Manual)
+{
+    public bool Matches(string expected) =>
+        Manual == expected && (expected.Length == 0 || Active == expected);
+
+    public string Description => Manual switch
+    {
+        null => $"{Active} (source unknown)",
+        "" => Active == "-" ? "Automatic, no servers yet" : $"{Active} (automatic)",
+        _ when Manual != Active => $"{Manual} (manual), currently using {Active}",
+        _ => $"{Active} (manual)",
+    };
+}
+
+public sealed record DnsAdapter
 {
     public string Id { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
     public NetworkInterfaceType InterfaceType { get; init; }
     public OperationalStatus Status { get; init; }
-    public string Ipv4DnsServers { get; init; } = string.Empty;
-    public string Ipv6DnsServers { get; init; } = string.Empty;
+    internal DnsServers Ipv4 { get; init; } = new("-", null);
+    internal DnsServers Ipv6 { get; init; } = new("-", null);
+    public string Ipv4DnsServers => Ipv4.Active;
+    public string Ipv6DnsServers => Ipv6.Active;
     public string GatewayAddresses { get; init; } = string.Empty;
     public bool HasIpv4 { get; init; }
     public bool HasIpv6 { get; init; }
