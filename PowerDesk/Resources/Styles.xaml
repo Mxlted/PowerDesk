@@ -200,6 +200,7 @@
     <!-- ============ NAV ITEM (used in sidebar rail) ============ -->
     <Style x:Key="NavItem" TargetType="RadioButton">
         <Setter Property="GroupName" Value="Nav"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
         <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
@@ -212,7 +213,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Bg" Background="Transparent" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent">
+                    <Border x:Name="Bg" Background="Transparent" CornerRadius="6" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="3"/>

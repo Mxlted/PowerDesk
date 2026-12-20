@@ -191,20 +191,38 @@ public partial class App : Application
         // appear until the startup scan, network adapter enumeration and PATH read had all finished,
         // which read as a slow launch. Modules are independent by design so they load concurrently;
         // a failure in one is logged and never blocks the others.
-        Status.Set("Loading tools…");
-        await Task.WhenAll(Modules.Modules.Select(InitializeModuleAsync));
+        const string loading = "Loading tools…";
+        Status.Set(loading);
+        var results = await Task.WhenAll(Modules.Modules.Select(InitializeModuleAsync));
         if (Storage.ReadOnlyPaths.Count > 0)
         {
             var files = Storage.ReadOnlyPaths.Select(path => Path.GetRelativePath(PathService.Root, path));
             Shell.ShowSettingsWarning(string.Join(", ", files));
         }
-        Logger.Info("All modules initialized.");
+        var failures = results.Count(ready => !ready);
+        if (failures > 0)
+        {
+            Status.Set("Some tools could not start. Open the log in Settings for details.", StatusKind.Warning);
+            Logger.Warn($"{failures} module(s) failed to initialize.");
+        }
+        else
+        {
+            if (Status.Message == loading) Status.Set("Ready");
+            Logger.Info("All modules initialized.");
+        }
     }
 
-    private async Task InitializeModuleAsync(IPowerDeskModule module)
+    private async Task<bool> InitializeModuleAsync(IPowerDeskModule module)
     {
         try { await module.InitializeAsync(); }
-        catch (Exception ex) { Logger.Error($"Module init failed: {module.Id}", ex); }
+        catch (Exception ex)
+        {
+            Logger.Error($"Module init failed: {module.Id}", ex);
+            Shell?.CompleteToolStartup(module.Id, ready: false);
+            return false;
+        }
+        Shell?.CompleteToolStartup(module.Id, ready: true);
+        return true;
     }
 
     public void ShowShell()

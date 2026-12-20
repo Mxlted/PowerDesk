@@ -93,7 +93,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBox Grid.Column="0" Text="{Binding Hex, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
+                        <TextBox Grid.Column="0" Text="{Binding Hex, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="HEX color" FontFamily="Consolas"
                                  MaxLength="12" KeyDown="HexBox_KeyDown" LostFocus="HexBox_LostFocus"
                                  ToolTip="Accepts #RGB, #RGBA, #RRGGBB, or #RRGGBBAA (alpha is ignored). Press Enter to normalize."/>
                         <Button Grid.Column="1" Content="Copy" Margin="8,0,0,0" Command="{Binding CopyHexCommand}"

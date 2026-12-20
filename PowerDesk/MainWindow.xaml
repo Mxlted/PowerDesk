@@ -49,13 +49,17 @@
                 <!-- Search filter -->
                 <Border DockPanel.Dock="Top" Margin="12,4,12,8">
                     <Grid>
-                        <TextBox x:Name="SearchBox" Padding="10,7" TextChanged="SearchBox_TextChanged"
+                        <TextBox x:Name="SearchBox" Padding="10,7,34,7" TextChanged="SearchBox_TextChanged"
                                  PreviewKeyDown="SearchBox_PreviewKeyDown"
                                  AutomationProperties.Name="Search tools"
-                                 ToolTip="Filter the tool list (Ctrl+F). Enter opens the first match, Esc clears."/>
+                                 ToolTip="Find a tool by name or action (Ctrl+F). Use ↑ and ↓ to choose, Enter to open, Esc to clear."/>
+                        <Button x:Name="ClearSearch" Content="×" FontSize="16" Padding="0" Width="28" Height="28"
+                                HorizontalAlignment="Right" Margin="0,0,4,0" Visibility="Collapsed"
+                                Style="{StaticResource GhostButton}" Click="ClearSearch_Click"
+                                AutomationProperties.Name="Clear search" ToolTip="Clear search (Esc)"/>
                         <!-- Watermark sits in front of an empty TextBox and is hidden once the user types or focuses. -->
                         <TextBlock x:Name="SearchPlaceholder"
-                                   Text="Search tools…"
+                                   Text="Search tools or actions…"
                                    IsHitTestVisible="False"
                                    Margin="14,0,0,0"
                                    VerticalAlignment="Center"
@@ -105,7 +109,7 @@
                 <!-- Main nav -->
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="NavStack">
-                        <RadioButton x:Name="NavDashboard" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="Dashboard" IsChecked="True"
+                        <RadioButton x:Name="NavDashboard" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="Dashboard"
                                      AutomationProperties.Name="Dashboard" ToolTip="Dashboard">
                             <StackPanel Orientation="Horizontal">
                                 <Path Width="16" Height="16" Stretch="Uniform"
@@ -118,18 +122,30 @@
                         <TextBlock Text="TOOLS" Margin="20,14,12,6" FontSize="10" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondaryBrush}"/>
 
+                        <TextBlock x:Name="NoToolsFound" Text="No matching tools" Visibility="Collapsed"
+                                   AutomationProperties.LiveSetting="Polite" Margin="20,8"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
                         <ItemsControl x:Name="ModuleNavList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <RadioButton Style="{StaticResource NavItem}" Checked="Nav_Checked"
-                                                 Tag="{Binding Id}"
-                                                 AutomationProperties.Name="{Binding DisplayName}"
-                                                 ToolTip="{Binding DisplayName}">
+                                    <RadioButton Checked="Nav_Checked" Tag="{Binding Module.Id}"
+                                                 IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                                 AutomationProperties.Name="{Binding Module.DisplayName}"
+                                                 ToolTip="{Binding Module.Description}">
+                                        <RadioButton.Style>
+                                            <Style TargetType="RadioButton" BasedOn="{StaticResource NavItem}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsHighlighted}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </RadioButton.Style>
                                         <StackPanel Orientation="Horizontal">
                                             <Path Width="16" Height="16" Stretch="Uniform"
                                                   Fill="{DynamicResource TextSecondaryBrush}"
-                                                  Data="{Binding IconGeometry}"/>
-                                            <TextBlock Text="{Binding DisplayName}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                                  Data="{Binding Module.IconGeometry}"/>
+                                            <TextBlock Text="{Binding Module.DisplayName}" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </RadioButton>
                                 </DataTemplate>
@@ -152,6 +168,9 @@
                        Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource WarningBrush}"
                        AutomationProperties.LiveSetting="Polite"/>
             <ContentControl x:Name="ContentHost" Grid.Row="1" Margin="0"/>
+            <TextBlock x:Name="ToolMessage" Grid.Row="1" Visibility="Collapsed" Margin="32,24"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Style="{StaticResource TextSubtitle}" AutomationProperties.LiveSetting="Polite"/>
 
             <!-- Status bar -->
             <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
@@ -165,7 +184,9 @@
                     </Grid.ColumnDefinitions>
                     <Ellipse Grid.Column="0" x:Name="StatusDot" Width="8" Height="8"
                              Fill="{DynamicResource InfoBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" x:Name="StatusText" VerticalAlignment="Center"
+                    <TextBlock Grid.Column="1" x:Name="StatusText" VerticalAlignment="Center" Margin="0,0,8,0"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               AutomationProperties.LiveSetting="Polite"
                                Foreground="{DynamicResource TextSecondaryBrush}"/>
                     <TextBlock Grid.Column="2" x:Name="AdminBadge" VerticalAlignment="Center"
                                Foreground="{DynamicResource WarningBrush}" FontWeight="SemiBold"

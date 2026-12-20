@@ -186,6 +186,7 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <TextBox Grid.Row="0" Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="Text to hash"
                                      AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
                                      VerticalScrollBarVisibility="Auto" MinHeight="200"
                                      ToolTip="Text is hashed exactly as typed, encoded as UTF-8 without a BOM. Ctrl+Enter computes.">
@@ -220,21 +221,21 @@
                                         Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextSha256}"/>
                                 <TextBlock Text="SHA256" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <TextBox Text="{Binding TextSha256, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            <TextBox Text="{Binding TextSha256, Mode=OneWay}" AutomationProperties.Name="Text SHA256" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
 
                             <DockPanel Margin="0,10,0,0">
                                 <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy SHA1" AutomationProperties.Name="Copy text SHA1"
                                         Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextSha1}"/>
                                 <TextBlock Text="SHA1" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <TextBox Text="{Binding TextSha1, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            <TextBox Text="{Binding TextSha1, Mode=OneWay}" AutomationProperties.Name="Text SHA1" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
 
                             <DockPanel Margin="0,10,0,0">
                                 <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy MD5" AutomationProperties.Name="Copy text MD5"
                                         Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextMd5}"/>
                                 <TextBlock Text="MD5" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <TextBox Text="{Binding TextMd5, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            <TextBox Text="{Binding TextMd5, Mode=OneWay}" AutomationProperties.Name="Text MD5" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
                 </Grid>

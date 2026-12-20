@@ -78,6 +78,66 @@ public sealed class ServicesTests
     }
 
     [Fact]
+    public void Search_RanksNamesBeforeKeywordsAndDescriptionsAndPreservesTieOrder()
+    {
+        var nav = new ToolNavigation([
+            new FakeModule("Startup") { Description = "Manage files" },
+            new FakeModule("Hash") { SearchKeywords = "file checksum SHA256" },
+            new FakeModule("OpenFile"),
+            new FakeModule("FileLockFinder"),
+            new FakeModule("File"),
+            new FakeModule("FileViewer"),
+        ]);
+        nav.Search("file");
+        Assert.Equal(["File", "FileLockFinder", "FileViewer", "OpenFile", "Hash", "Startup"],
+            nav.Results.Select(item => item.Module.Id));
+        Assert.Equal("File", nav.Highlighted?.Module.Id);
+        nav.Search("  FILE   sha-256 ");
+        Assert.Equal("Hash", Assert.Single(nav.Results).Module.Id);
+        nav.Search("lock FILE");
+        Assert.Equal("FileLockFinder", Assert.Single(nav.Results).Module.Id);
+        nav.Search("  ");
+        Assert.Equal("Startup", nav.Results[0].Module.Id);
+        Assert.Null(nav.Highlighted);
+    }
+
+    [Fact]
+    public void Navigation_TracksStartupPerToolEvenWhileFiltered()
+    {
+        var nav = new ToolNavigation([new FakeModule("A"), new FakeModule("B")]);
+        Assert.All(nav.Results, item => Assert.Equal(ToolState.Loading, item.State));
+        nav.Search("A");
+        nav.CompleteStartup("A", ready: true);
+        nav.CompleteStartup("B", ready: false);
+        Assert.Equal(ToolState.Ready, Assert.Single(nav.Results).State);
+        Assert.Equal(ToolState.Failed, nav.Find("B")?.State);
+        Assert.Null(nav.Find("Missing"));
+    }
+
+    [Fact]
+    public void Search_HidingAnActiveToolAndMovingHighlightDoNotChangeSelection()
+    {
+        var nav = new ToolNavigation([new FakeModule("A"), new FakeModule("DeskB"), new FakeModule("DeskC")]);
+        nav.Select("A");
+        nav.Search("desk");
+        Assert.DoesNotContain(nav.Results, r => r.IsSelected);
+        nav.MoveHighlight(-1);
+        Assert.Equal("DeskC", nav.Highlighted?.Module.Id);
+        nav.MoveHighlight(1);
+        Assert.Equal("DeskB", nav.Highlighted?.Module.Id);
+        Assert.Single(nav.Results, r => r.IsHighlighted);
+        nav.Search("no match");
+        nav.MoveHighlight(1);
+        Assert.Empty(nav.Results);
+        Assert.Null(nav.Highlighted);
+        nav.Search("");
+        Assert.Equal("A", Assert.Single(nav.Results, r => r.IsSelected).Module.Id);
+        Assert.DoesNotContain(nav.Results, r => r.IsHighlighted);
+        nav.Select("Dashboard");
+        Assert.DoesNotContain(nav.Results, r => r.IsSelected);
+    }
+
+    [Fact]
     public async Task AppSettings_RoundTripsThroughStorageIncludingEnum()
     {
         var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
@@ -143,10 +203,11 @@ public sealed class ServicesTests
         public FakeModule(string id) => Id = id;
         public string Id { get; }
         public string DisplayName => Id;
-        public string Description => "";
+        public string Description { get; init; } = "";
+        public string SearchKeywords { get; init; } = "";
         public string IconGeometry => "";
         public bool RequiresAdminForFullControl => false;
-        public System.Windows.Controls.UserControl MainView => throw new NotSupportedException();
+        public System.Windows.Controls.UserControl CreateView() => throw new NotSupportedException();
         public Task InitializeAsync() => Task.CompletedTask;
         public Task ShutdownAsync() => Task.CompletedTask;
     }

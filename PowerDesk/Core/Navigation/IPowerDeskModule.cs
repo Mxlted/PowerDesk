@@ -11,13 +11,15 @@ public interface IPowerDeskModule
     string Id { get; }
     string DisplayName { get; }
     string Description { get; }
+    /// <summary>Additional terms people use when searching for this tool.</summary>
+    string SearchKeywords => string.Empty;
     /// <summary>Path-Data geometry for the module's nav/card icon. Returned directly to avoid
     /// shell-side switch tables that need editing whenever a new module ships.</summary>
     string IconGeometry { get; }
     bool RequiresAdminForFullControl { get; }
 
-    /// <summary>The page-level view to host in the shell. Created once and reused.</summary>
-    UserControl MainView { get; }
+    /// <summary>The shell creates the view on first navigation and keeps it for the session.</summary>
+    UserControl CreateView();
 
     Task InitializeAsync();
     Task ShutdownAsync();

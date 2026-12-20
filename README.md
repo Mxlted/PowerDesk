@@ -60,7 +60,8 @@ PowerDesk starts unelevated. If you change something that needs administrator ri
 - Dashboard with module status, recent activity, and health indicators
 - Single-instance guard to avoid settings conflicts
 - Global hotkeys for window snapping (defaults: `Ctrl+Alt+Arrow`, `Ctrl+Alt+C`, `Ctrl+Alt+M`)
-- Shell shortcuts: `Ctrl+F` search tools, `Ctrl+1` dashboard, `Ctrl+,` settings; `F5` refreshes/rescans in every tool that has something to refresh
+- Press `Ctrl+F` to search by tool name or action, such as “flush DNS”, “locked file” or “screen color”. Use `↑` and `↓` to choose a match, `Enter` to open it and `Esc` to clear the search.
+- Press `Ctrl+1` for the dashboard, `Ctrl+,` for settings and `F5` to refresh or rescan in tools that support it.
 - Drag and drop from Explorer anywhere on a tool page: files/folders/checksum files (HashDesk), a file or folder to scan (FileLockFinder), folders to add (PathEditor), hosts files to import (HostProfiles), programs to add to startup (StartupPilot), and layout files to import (MonitorDesk)
 - Window size and position are remembered between runs (and kept on-screen if a monitor goes away)
 - Launching PowerDesk while it is already running brings the existing window forward

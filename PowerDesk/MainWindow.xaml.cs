@@ -1,23 +1,19 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Interop;
+using CommunityToolkit.Mvvm.Input;
 using PowerDesk.Core.Models;
 using PowerDesk.Core.Navigation;
 using PowerDesk.Core.Services;
 using PowerDesk.Views;
 using UserControl = System.Windows.Controls.UserControl;
 using RadioButton = System.Windows.Controls.RadioButton;
-using TextBox = System.Windows.Controls.TextBox;
-using Brush = System.Windows.Media.Brush;
+using Shape = System.Windows.Shapes.Shape;
 using MediaColor = System.Windows.Media.Color;
 
 namespace PowerDesk;
@@ -25,9 +21,8 @@ namespace PowerDesk;
 public partial class MainWindow : Window
 {
     private readonly Dictionary<string, UserControl> _pages = new();
-    private readonly ObservableCollection<ModuleNavItem> _allModuleItems = new();
-    private ICollectionView? _moduleView;
-    private string _navSearchQuery = string.Empty;
+    private readonly ToolNavigation _navigation = new(App.Instance.Modules.Modules);
+    private string? _currentPage;
 
     private bool _forceClose;
     private bool _trayHintShown;
@@ -41,11 +36,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = this;
 
-        FocusSearchCommand = new ShellCommand(() => { SearchBox.Focus(); SearchBox.SelectAll(); });
-        GoDashboardCommand = new ShellCommand(() => SelectNav("Dashboard"));
-        GoSettingsCommand  = new ShellCommand(() => SelectNav("Settings"));
+        FocusSearchCommand = new RelayCommand(() => { SearchBox.Focus(); SearchBox.SelectAll(); });
+        GoDashboardCommand = new RelayCommand(() => SelectNav("Dashboard"));
+        GoSettingsCommand = new RelayCommand(() => SelectNav("Settings"));
+        DataContext = this;
 
         RestorePlacement();
         SourceInitialized += (_, _) => ApplyNativeTitleBarTheme();
@@ -94,37 +89,8 @@ public partial class MainWindow : Window
         // Admin badge
         AdminBadge.Text = app.Permissions.IsAdministrator ? "Administrator" : string.Empty;
 
-        // Built-in pages
-        _pages["Dashboard"] = new DashboardPage();
-        _pages["Settings"]  = new SettingsPage();
-        _pages["About"]     = new AboutPage();
-
-        // Module pages
-        foreach (var m in app.Modules.Modules)
-            _pages[m.Id] = m.MainView;
-
-        // Populate sidebar with module nav items. Items live in an ObservableCollection so
-        // filtering through a CollectionView does NOT recreate RadioButton containers — that
-        // would clobber the currently-checked module on every keystroke.
-        foreach (var m in app.Modules.Modules)
-        {
-            _allModuleItems.Add(new ModuleNavItem
-            {
-                Id = m.Id,
-                DisplayName = m.DisplayName,
-                IconGeometry = m.IconGeometry,
-            });
-        }
-        _moduleView = CollectionViewSource.GetDefaultView(_allModuleItems);
-        _moduleView.Filter = ModuleNavFilter;
-        ModuleNavList.ItemsSource = _moduleView;
-
-        // Restore last page after the visual tree is built
-        Loaded += (_, _) =>
-        {
-            var target = string.IsNullOrEmpty(app.Settings.LastPage) ? "Dashboard" : app.Settings.LastPage;
-            SelectNav(target);
-        };
+        ModuleNavList.ItemsSource = _navigation.Results;
+        SelectNav(app.Settings.LastPage);
     }
 
     /// <summary>Tells WindowSizer whether anyone can see the shell, so it can pause or resume auto-refresh.</summary>
@@ -132,6 +98,12 @@ public partial class MainWindow : Window
         => App.Instance.WindowSizerModule?.ViewModel?.OnShellVisibilityChanged(WindowState != WindowState.Minimized && IsVisible);
 
     private void OnStatusChanged(object? sender, PropertyChangedEventArgs e) => RefreshStatus();
+
+    internal void CompleteToolStartup(string id, bool ready)
+    {
+        _navigation.CompleteStartup(id, ready);
+        if (_currentPage == id) SelectNav(id, reveal: false);
+    }
 
     internal void ShowSettingsWarning(string files)
     {
@@ -151,85 +123,106 @@ public partial class MainWindow : Window
             StatusKind.Error   => "DangerBrush",
             _                  => "InfoBrush",
         };
-        // TryFindResource so a future theme that forgets a key won't crash the shell.
-        StatusDot.Fill = TryFindResource(key) as Brush
-            ?? System.Windows.Media.Brushes.Gray;
+        StatusDot.SetResourceReference(Shape.FillProperty, key);
     }
 
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
-        if (sender is RadioButton rb && rb.Tag is string id)
-        {
-            if (_pages.TryGetValue(id, out var page))
-            {
-                ContentHost.Content = page;
-                App.Instance.Settings.LastPage = id;
-            }
-        }
+        if (sender is RadioButton { Tag: string id } && id != _currentPage)
+            SelectNav(id);
     }
 
-    private void SelectNav(string id)
+    private void SelectNav(string id, bool reveal = true)
     {
-        if (!_pages.ContainsKey(id)) id = "Dashboard";
-        RadioButton? target = id switch
-        {
-            "Dashboard" => NavDashboard,
-            "Settings"  => NavSettings,
-            "About"     => NavAbout,
-            _ => FindModuleNavButton(id),
-        };
-        if (target is null)
-        {
-            if (id is not ("Dashboard" or "Settings" or "About") && !string.IsNullOrEmpty(_navSearchQuery))
-            {
-                _navSearchQuery = string.Empty;
-                SearchBox.Text = string.Empty;
-                _moduleView?.Refresh();
-            }
-            ModuleNavList.ApplyTemplate();
-            ModuleNavList.UpdateLayout();
-            target = FindModuleNavButton(id);
-        }
-        if (target is null)
-        {
-            id = "Dashboard";
-            target = NavDashboard;
-        }
-        target.IsChecked = true;
-        // Fire the handler manually if the radio was already checked
-        if (_pages.TryGetValue(id, out var page))
-        {
-            ContentHost.Content = page;
-            App.Instance.Settings.LastPage = id;
-        }
-    }
+        var app = App.Instance;
+        var tool = _navigation.Find(id);
+        var module = tool?.Module;
+        if (module is null && id is not ("Settings" or "About")) id = "Dashboard";
 
-    private RadioButton? FindModuleNavButton(string id)
-    {
-        var presenters = FindVisualChildren<RadioButton>(ModuleNavList);
-        return presenters.FirstOrDefault(rb => string.Equals(rb.Tag as string, id, StringComparison.Ordinal));
+        // Dashboard cards and tray commands can open a tool hidden by the current search.
+        if (reveal && tool is not null && !_navigation.Results.Contains(tool))
+            SearchBox.Clear();
+
+        // An early click or a restored page must not accept edits before its settings have loaded.
+        UserControl? page = null;
+        if (tool is { State: not ToolState.Ready })
+        {
+            ToolMessage.Text = tool.State == ToolState.Loading
+                ? $"Loading {tool.Module.DisplayName}…"
+                : $"{tool.Module.DisplayName} could not start. Open the log in Settings for details.";
+        }
+        else if (!_pages.TryGetValue(id, out page))
+        {
+            try
+            {
+                page = id switch
+                {
+                    "Dashboard" => new DashboardPage(),
+                    "Settings"  => new SettingsPage(),
+                    "About"     => new AboutPage(),
+                    _           => module!.CreateView(),
+                };
+                _pages.Add(id, page);
+            }
+            catch (Exception ex) when (module is not null)
+            {
+                app.Logger.Error($"Open tool: {id}", ex);
+                app.Status.Set($"Could not open {module.DisplayName}. See the log in Settings.", StatusKind.Error);
+                SelectNav("Dashboard");
+                return;
+            }
+        }
+
+        _currentPage = id;
+        ToolMessage.Visibility = page is null ? Visibility.Visible : Visibility.Collapsed;
+        ContentHost.Content = page;
+        app.Settings.LastPage = id;
+        NavDashboard.IsChecked = id == "Dashboard";
+        NavSettings.IsChecked = id == "Settings";
+        NavAbout.IsChecked = id == "About";
+        _navigation.Select(id);
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        _navSearchQuery = (sender as TextBox)?.Text?.Trim() ?? string.Empty;
-        _moduleView?.Refresh();
+        _navigation.Search(SearchBox.Text);
+        ModuleNavList.ItemsSource = _navigation.Results;
+        NoToolsFound.Visibility = _navigation.Results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearch.Visibility = SearchBox.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Clear();
+        SearchBox.Focus();
     }
 
     private void SearchBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        switch (e.Key)
         {
-            SearchBox.Text = string.Empty;
-            Keyboard.ClearFocus();
-            e.Handled = true;
+            case Key.Escape:
+                SearchBox.Clear();
+                break;
+            case Key.Up:
+            case Key.Down:
+                _navigation.MoveHighlight(e.Key == Key.Down ? 1 : -1);
+                if (_navigation.Highlighted is { } item &&
+                    ModuleNavList.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement container)
+                    container.BringIntoView();
+                break;
+            case Key.Enter:
+                var result = _navigation.Highlighted ?? _navigation.Results.FirstOrDefault();
+                if (result is not null)
+                {
+                    SelectNav(result.Module.Id);
+                    SearchBox.SelectAll();
+                }
+                break;
+            default:
+                return;
         }
-        else if (e.Key == Key.Enter)
-        {
-            // Enter opens the first matching tool.
-            var first = _moduleView?.Cast<object>().OfType<ModuleNavItem>().FirstOrDefault();
-            if (first is not null) { SelectNav(first.Id); e.Handled = true; }
-        }
+        e.Handled = true;
     }
 
     // ---- Window placement persistence ----
@@ -264,13 +257,6 @@ public partial class MainWindow : Window
             };
         }
         catch { /* placement persistence is best-effort */ }
-    }
-
-    private bool ModuleNavFilter(object obj)
-    {
-        if (string.IsNullOrEmpty(_navSearchQuery)) return true;
-        if (obj is not ModuleNavItem m) return false;
-        return m.DisplayName.IndexOf(_navSearchQuery, StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     public void NavigateTo(string id) => SelectNav(id);
@@ -314,17 +300,6 @@ public partial class MainWindow : Window
     private static int ToColorRef(MediaColor color)
         => color.R | (color.G << 8) | (color.B << 16);
 
-    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject depObj) where T : DependencyObject
-    {
-        if (depObj is null) yield break;
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(depObj); i++)
-        {
-            var child = VisualTreeHelper.GetChild(depObj, i);
-            if (child is T t) yield return t;
-            foreach (var c in FindVisualChildren<T>(child)) yield return c;
-        }
-    }
-
     private const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaBorderColor = 34;
@@ -333,21 +308,4 @@ public partial class MainWindow : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-}
-
-/// <summary>Minimal ICommand for shell-level keyboard shortcuts.</summary>
-internal sealed class ShellCommand : ICommand
-{
-    private readonly Action _run;
-    public ShellCommand(Action run) => _run = run;
-    public event EventHandler? CanExecuteChanged { add { } remove { } }
-    public bool CanExecute(object? parameter) => true;
-    public void Execute(object? parameter) => _run();
-}
-
-public sealed class ModuleNavItem
-{
-    public string Id { get; set; } = string.Empty;
-    public string DisplayName { get; set; } = string.Empty;
-    public string IconGeometry { get; set; } = string.Empty;
 }
