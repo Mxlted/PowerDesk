@@ -39,8 +39,9 @@ if (-not $SkipTests) {
 }
 
 Step "Publishing single-file $Runtime build to $OutputDir"
-if (Test-Path $OutputDir) { Remove-Item $OutputDir -Recurse -Force }
-New-Item -ItemType Directory -Path $OutputDir | Out-Null
+# Stage in the project's ignored build tree. A failed publish leaves the previous
+# package intact, and a caller-supplied output folder may contain unrelated files.
+$stage = Join-Path $root "PowerDesk\bin\publish\$Runtime"
 
 dotnet publish $project -c Release -r $Runtime --self-contained true `
     -p:PublishSingleFile=true `
@@ -48,18 +49,15 @@ dotnet publish $project -c Release -r $Runtime --self-contained true `
     -p:IncludeAllContentForSelfExtract=true `
     -p:EnableCompressionInSingleFile=true `
     -p:DebugType=none -p:DebugSymbols=false `
-    -nologo -v q -o $OutputDir
+    -nologo -v q -o $stage
 if ($LASTEXITCODE -ne 0) { throw "Publish failed (exit $LASTEXITCODE)." }
 
-# Keep the output folder tidy: the app is a single exe; drop stray symbol files if any slipped through.
-Get-ChildItem $OutputDir -Filter '*.pdb' -ErrorAction SilentlyContinue | Remove-Item -Force
+$exe = Join-Path $stage 'PowerDesk.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Publish produced no PowerDesk.exe in $stage." }
 
-$exe = Join-Path $OutputDir 'PowerDesk.exe'
-if (-not (Test-Path $exe)) { throw "Publish produced no PowerDesk.exe in $OutputDir." }
-
-$ver  = (Get-Item $exe).VersionInfo.ProductVersion
-$size = '{0:N1} MB' -f ((Get-Item $exe).Length / 1MB)
-$sha  = (Get-FileHash $exe -Algorithm SHA256).Hash
+$ver  = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+$size = '{0:N1} MB' -f ((Get-Item -LiteralPath $exe).Length / 1MB)
+$sha  = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 @"
 PowerDesk $ver ($Runtime, self-contained single file)
 Built:   $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
@@ -68,9 +66,15 @@ SHA256:  $sha
 
 Run PowerDesk.exe directly. No installer or .NET runtime required.
 Data is stored under %LocalAppData%\PowerDesk\.
-"@ | Set-Content (Join-Path $OutputDir 'build-info.txt') -Encoding UTF8
+"@ | Set-Content -LiteralPath (Join-Path $stage 'build-info.txt') -Encoding UTF8
 
-Copy-Item (Join-Path $root 'LICENSE') $OutputDir -Force
-Copy-Item (Join-Path $root 'README.md') $OutputDir -Force
+New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
+$package = @(
+    $exe
+    Join-Path $stage 'build-info.txt'
+    Join-Path $root 'LICENSE'
+    Join-Path $root 'README.md'
+)
+Copy-Item -LiteralPath $package -Destination $OutputDir -Force
 
-Step "Done: $exe ($size, v$ver)"
+Step "Done: $(Join-Path $OutputDir 'PowerDesk.exe') ($size, v$ver)"

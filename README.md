@@ -73,7 +73,7 @@ PowerDesk starts unelevated. If you change something that needs administrator ri
 
 ## Build from source
 
-Requires the [.NET 9 SDK](https://dotnet.microsoft.com/).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows.
 
 ```powershell
 git clone https://github.com/Mxlted/PowerDesk.git

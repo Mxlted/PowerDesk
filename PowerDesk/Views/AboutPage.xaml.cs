@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using PowerDesk.Core.Services;
 using UserControl = System.Windows.Controls.UserControl;
@@ -14,6 +15,7 @@ public partial class AboutPage : UserControl
     {
         InitializeComponent();
         VersionText.Text = GetVersion();
+        RuntimeText.Text = $"{RuntimeInformation.FrameworkDescription} / WPF ({RuntimeInformation.ProcessArchitecture})";
         ModuleList.ItemsSource = App.Instance.Modules.Modules;
     }
 
@@ -46,8 +48,8 @@ public partial class AboutPage : UserControl
         var app = App.Instance;
         var text =
             $"PowerDesk {GetVersion()}\n" +
-            $"OS: {Environment.OSVersion.VersionString} ({(Environment.Is64BitOperatingSystem ? "x64" : "x86")})\n" +
-            $".NET: {Environment.Version}\n" +
+            $"OS: {Environment.OSVersion.VersionString} ({RuntimeInformation.OSArchitecture})\n" +
+            $"Runtime: {RuntimeText.Text}\n" +
             $"Elevated: {app.Permissions.IsAdministrator}\n" +
             $"Theme: {app.Settings.Theme}\n" +
             $"Modules: {string.Join(", ", app.Modules.Modules.Select(m => m.Id))}\n" +
