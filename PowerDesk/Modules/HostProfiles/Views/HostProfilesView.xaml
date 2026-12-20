@@ -13,29 +13,41 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <DockPanel Grid.Row="0">
-            <StackPanel DockPanel.Dock="Left">
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel Orientation="Horizontal">
                 <TextBlock Style="{StaticResource TextDisplay}" Text="HostProfiles"/>
-                <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                           Text="Save, edit, and apply local Windows hosts file profiles. A timestamped backup is taken before every apply. Drop a hosts file anywhere on this page to import it as a profile."/>
-            </StackPanel>
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Style="{StaticResource Pill}" Margin="0,0,12,0"
+                <Border Style="{StaticResource Pill}" Margin="12,0,0,0"
                         Visibility="{Binding IsAdmin, Converter={StaticResource InverseBoolToVis}}"
-                        ToolTip="Reading works without elevation; applying a profile writes to a protected system file.">
-                    <TextBlock Text="Administrator required to apply" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                        ToolTip="You can review and edit profiles without elevation. Applying one requires administrator access.">
+                    <TextBlock Text="Admin required to apply" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
                 </Border>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="Copy path" Command="{Binding CopyHostsPathCommand}" ToolTip="Copy the hosts file path to the clipboard"/>
                 <Button Content="Backups" Margin="8,0,0,0" Command="{Binding OpenBackupsFolderCommand}"
                         ToolTip="Open the folder holding the hosts file backups that are taken before each apply"/>
-                <Button Content="Relaunch as administrator" Margin="8,0,0,0"
+                <Button Content="Relaunch as admin" Margin="8,0,0,0"
                         Command="{Binding RelaunchAsAdminCommand}"
                         ToolTip="Restart PowerDesk elevated so profiles can be applied"
                         Visibility="{Binding IsAdmin, Converter={StaticResource InverseBoolToVis}}"/>
                 <Button Content="Reload hosts" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}" Command="{Binding LoadCurrentHostsCommand}"
                         ToolTip="Re-read the Windows hosts file (F5)"/>
             </StackPanel>
-        </DockPanel>
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
+                       Text="Drop a hosts file here to import it. Review the Changes tab before applying a profile."/>
+            <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding ReloadNotice}" Margin="0,8,0,0" TextWrapping="Wrap"
+                       Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"
+                       Visibility="{Binding ReloadNotice, Converter={StaticResource NullToVis}}"/>
+        </Grid>
 
         <Grid Grid.Row="1" Margin="0,16,0,16">
             <Grid.RowDefinitions>
@@ -72,7 +84,7 @@
                          Visibility="{Binding IsApplying, Converter={StaticResource BoolToVis}}"/>
         </Grid>
 
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="2" IsEnabled="{Binding IsApplying, Converter={StaticResource InverseBool}}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="300"/>
                 <ColumnDefinition Width="*"/>
@@ -83,6 +95,7 @@
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="Profiles" Style="{StaticResource TextSubtitle}"/>
                         <TextBox Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}" Margin="0,10,0,0"
+                                 AutomationProperties.Name="New hosts profile name"
                                  ToolTip="Optional name for a new profile (must be unique). Enter saves the current hosts file as a profile; the name is also used for a single imported file.">
                             <TextBox.InputBindings>
                                 <KeyBinding Key="Return" Command="{Binding SaveCurrentAsProfileCommand}"/>
@@ -92,7 +105,7 @@
                             <Button Content="Blank" Margin="0,0,4,0" Command="{Binding AddBlankProfileCommand}"
                                     ToolTip="Create a minimal profile with localhost entries"/>
                             <Button Content="From current" Margin="4,0,0,0" Command="{Binding SaveCurrentAsProfileCommand}"
-                                    ToolTip="Snapshot the current Windows hosts file into a new profile"/>
+                                    ToolTip="Copy the last loaded hosts file into a new profile"/>
                         </UniformGrid>
                         <UniformGrid Columns="2" Margin="0,8,0,12">
                             <Button Content="Import…" Margin="0,0,4,0" Command="{Binding ImportProfileCommand}"
@@ -143,9 +156,13 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <TextBox Grid.Row="0" Text="{Binding SelectedProfile.Name, UpdateSourceTrigger=PropertyChanged}" FontWeight="SemiBold"
-                                     ToolTip="Profile name (must be unique)"/>
-                            <TextBlock Grid.Row="1" Text="{Binding SelectedProfileSummary}" Style="{StaticResource TextCaption}" Margin="0,6,0,0"/>
+                                     AutomationProperties.Name="Hosts profile name" ToolTip="Profile name (must be unique)"/>
+                            <StackPanel Grid.Row="1" Margin="0,6,0,0">
+                                <TextBlock Text="{Binding SelectedProfileSummary}" Style="{StaticResource TextCaption}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding ChangeSummary}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
                             <TextBox Grid.Row="2" Text="{Binding SelectedProfile.Content, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="Hosts profile content"
                                      AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" FontFamily="Consolas"
                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                      Margin="0,8,0,0"
@@ -157,18 +174,34 @@
                                             Command="{Binding ApplySelectedProfileCommand}"
                                             ToolTip="Back up the current hosts file, write this profile, and flush the DNS cache (requires administrator)"/>
                                 </StackPanel>
-                                <TextBlock Text="Line endings are normalized to CRLF and the file is written as UTF-8 without BOM."
+                                <TextBlock Text="UTF-8 without BOM · CRLF"
                                            Style="{StaticResource TextCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </DockPanel>
                         </Grid>
                     </Grid>
                 </TabItem>
+                <TabItem Header="Changes">
+                    <DockPanel Margin="0,12,0,0">
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding SelectedProfile.Name}" Style="{StaticResource TextSubtitle}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding ChangeSummary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                        <TextBlock DockPanel.Dock="Top" Text="− Removed from the loaded file     + Added by this profile"
+                                   Style="{StaticResource TextCaption}" Margin="0,6,0,8"
+                                   Visibility="{Binding ChangeDetails, Converter={StaticResource NullToVis}}"/>
+                        <TextBox Text="{Binding ChangeDetails, Mode=OneWay}" IsReadOnly="True"
+                                 Visibility="{Binding ChangeDetails, Converter={StaticResource NullToVis}}"
+                                 AutomationProperties.Name="Proposed hosts changes"
+                                 AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas"
+                                 HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
+                    </DockPanel>
+                </TabItem>
                 <TabItem Header="Current hosts">
                     <Border Style="{StaticResource Card}" Margin="0,12,0,0">
                         <TextBox Text="{Binding CurrentHosts, Mode=OneWay}" IsReadOnly="True"
+                                 AutomationProperties.Name="Loaded hosts file"
                                  AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas"
                                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                                 ToolTip="Read-only view of the Windows hosts file as it is on disk now"/>
+                                 ToolTip="Contents at the last successful load. Choose Reload hosts (F5) to check for updates."/>
                     </Border>
                 </TabItem>
             </TabControl>

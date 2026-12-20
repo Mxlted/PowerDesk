@@ -35,6 +35,8 @@ internal sealed record HostsSummary(int Entries, int Comments, int Blank, int In
     }
 }
 
+internal sealed record HostsPreview(string Summary, string Details, bool HasChanges);
+
 /// <summary>
 /// Pure hosts-file logic: parsing, normalization, decoding, and profile-name rules.
 /// Nothing in here touches the real hosts file, so it is fully unit-testable.
@@ -145,18 +147,56 @@ internal static class HostProfilesLogic
     /// Prepares content for the hosts file: strips a stray BOM character, converts every line ending to CRLF,
     /// drops trailing blank lines, and ends with exactly one CRLF (empty content stays empty).
     /// </summary>
-    internal static string NormalizeForWrite(string? content)
+    internal static string NormalizeForWrite(string? content) => FormatLines(LinesForWrite(content));
+
+    private static string FormatLines(List<string> lines)
+        => lines.Count == 0 ? string.Empty : string.Join("\r\n", lines) + "\r\n";
+
+    private static List<string> LinesForWrite(string? content)
     {
-        if (string.IsNullOrEmpty(content)) return string.Empty;
-        var text = content.TrimStart('\uFEFF');
-        var lines = SplitLines(text).ToList();
-        while (lines.Count > 0 && lines[^1].Trim().Length == 0) lines.RemoveAt(lines.Count - 1);
-        if (lines.Count == 0) return string.Empty;
-        return string.Join("\r\n", lines) + "\r\n";
+        var lines = SplitLines(content?.TrimStart('\uFEFF')).ToList();
+        while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1])) lines.RemoveAt(lines.Count - 1);
+        return lines;
     }
 
     internal static bool ContentEquals(string? left, string? right)
         => string.Equals(NormalizeForWrite(left), NormalizeForWrite(right), StringComparison.Ordinal);
+
+    internal static byte[] EncodeForWrite(string? content) => Utf8NoBom.GetBytes(NormalizeForWrite(content));
+
+    internal static HostsPreview Preview(HostsSnapshot current, string? content)
+    {
+        var after = LinesForWrite(content);
+        if (current.Matches(Utf8NoBom.GetBytes(FormatLines(after))))
+            return new("No changes to apply.", string.Empty, false);
+
+        var before = LinesForWrite(current.Content);
+        if (after.Count > 0 && before.SequenceEqual(after))
+            return new("Only the file format will change.", string.Empty, true);
+
+        var removed = UnmatchedLines(before, after);
+        var added = UnmatchedLines(after, before);
+        var summary = current.Bytes is null ? "Create a new hosts file."
+            : after.Count == 0 ? "Clear the entire hosts file."
+            : removed.Count + added.Count == 0 ? "The same lines will be written in a different order."
+            : $"{added.Count} {(added.Count == 1 ? "line" : "lines")} added, {removed.Count} {(removed.Count == 1 ? "line" : "lines")} removed.";
+        var details = string.Join("\r\n", removed.Select(line => "- " + line).Concat(added.Select(line => "+ " + line)));
+        return new(summary, details, true);
+    }
+
+    // Count occurrences so removing one copy of a duplicate is visible.
+    private static List<string> UnmatchedLines(List<string> lines, List<string> other)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var line in other) counts[line] = counts.GetValueOrDefault(line) + 1;
+        var result = new List<string>();
+        foreach (var line in lines)
+        {
+            if (counts.GetValueOrDefault(line) > 0) counts[line]--;
+            else result.Add(line);
+        }
+        return result;
+    }
 
     /// <summary>
     /// Decodes hosts bytes honoring a UTF-8/UTF-16 BOM, then strict UTF-8, then falling back to Latin-1 so
@@ -180,8 +220,6 @@ internal static class HostProfilesLogic
             return Encoding.Latin1.GetString(bytes);
         }
     }
-
-    internal static Encoding WriteEncoding => Utf8NoBom;
 
     /// <summary>Returns an error message, or null when the name is acceptable.</summary>
     internal static string? ValidateProfileName(string? name, IEnumerable<string> existingNames, string? currentName = null)
@@ -207,12 +245,17 @@ internal static class HostProfilesLogic
         if (!taken.Contains(name)) return name;
         for (var i = 2; ; i++)
         {
-            var candidate = $"{name} ({i})";
+            var suffix = $" ({i})";
+            var candidate = name[..Math.Min(name.Length, MaxProfileNameLength - suffix.Length)].TrimEnd() + suffix;
             if (!taken.Contains(candidate)) return candidate;
         }
     }
 
-    internal static string BackupFileName(DateTime timestamp) => $"hosts-backup-{timestamp:yyyyMMdd-HHmmss}.txt";
+    internal static string BackupFileName(DateTime timestamp, int number = 1)
+    {
+        var suffix = number > 1 ? $"-{number}" : string.Empty;
+        return $"hosts-backup-{timestamp:yyyyMMdd-HHmmss}{suffix}.txt";
+    }
 
     /// <summary>A hosts file is a few KB; anything past this is not one and is refused on import.</summary>
     internal const long MaxImportBytes = 1024 * 1024;

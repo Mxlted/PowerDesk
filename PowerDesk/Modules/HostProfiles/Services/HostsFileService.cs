@@ -4,6 +4,20 @@ using System.Runtime.InteropServices;
 
 namespace PowerDesk.Modules.HostProfiles.Services;
 
+// A missing file is distinct from an existing zero-byte file. Decoding is for display only.
+internal sealed class HostsSnapshot(byte[]? bytes)
+{
+    public byte[]? Bytes { get; } = bytes;
+    public string Content { get; } = HostProfilesLogic.Decode(bytes);
+
+    public bool Matches(byte[]? other) =>
+        Bytes is null ? other is null : other is not null && Bytes.AsSpan().SequenceEqual(other);
+}
+
+internal sealed class HostsChangedException() : IOException("The hosts file changed outside PowerDesk.");
+
+internal sealed record HostsWriteResult(string? BackupPath, bool ReadOnlyRestored = true);
+
 /// <summary>
 /// The only place that touches a hosts file on disk. The path is injectable so tests can point it at a temp file.
 /// </summary>
@@ -16,78 +30,127 @@ internal sealed class HostsFileService
         HostsPath = string.IsNullOrWhiteSpace(hostsPath) ? HostProfilesLogic.DefaultHostsPath : hostsPath;
     }
 
-    public bool Exists => File.Exists(HostsPath);
+    public HostsSnapshot Read() => new(ReadBytes());
 
-    /// <summary>Reads and decodes the hosts file; an absent file reads as empty.</summary>
-    public string Read()
+    private byte[]? ReadBytes()
     {
-        if (!File.Exists(HostsPath)) return string.Empty;
-        return HostProfilesLogic.Decode(File.ReadAllBytes(HostsPath));
+        try { return File.ReadAllBytes(HostsPath); }
+        catch (FileNotFoundException) { return null; }
     }
 
-    /// <summary>
-    /// Backs up the current file (if any) into <paramref name="backupDirectory"/>, then writes the normalized content
-    /// as UTF-8 without BOM with CRLF line endings. The content is staged in a sibling temp file and swapped into
-    /// place, so a failure mid-write (disk full, antivirus grabbing the handle) can never leave Windows with a
-    /// truncated hosts file. A read-only attribute is cleared for the swap and restored after.
-    /// Returns the backup path, or null when there was nothing to back up.
-    /// </summary>
-    public string? WriteWithBackup(string? content, string backupDirectory, DateTime timestamp)
+    public HostsWriteResult WriteWithBackup(HostsSnapshot expected, string? content, string backupDirectory, DateTime timestamp)
     {
-        var normalized = HostProfilesLogic.NormalizeForWrite(content);
-        string? backupPath = null;
-        var exists = File.Exists(HostsPath);
-
-        if (exists)
+        if (!expected.Matches(ReadBytes())) throw new HostsChangedException();
+        return WriteStaged<HostsWriteResult>(Path.GetDirectoryName(HostsPath)!, HostProfilesLogic.EncodeForWrite(content), temp =>
         {
-            Directory.CreateDirectory(backupDirectory);
-            backupPath = Path.Combine(backupDirectory, HostProfilesLogic.BackupFileName(timestamp));
-            File.Copy(HostsPath, backupPath, overwrite: true);
-        }
-
-        FileAttributes? original = null;
-        if (exists)
-        {
-            var attributes = File.GetAttributes(HostsPath);
-            if ((attributes & FileAttributes.ReadOnly) != 0)
+            if (expected.Bytes is null)
             {
-                original = attributes;
-                File.SetAttributes(HostsPath, attributes & ~FileAttributes.ReadOnly);
+                // Never replace a file that appeared after the initial check.
+                try { File.Move(temp, HostsPath); }
+                catch (IOException) when (File.Exists(HostsPath)) { throw new HostsChangedException(); }
+                return new(null);
             }
-        }
 
-        var temp = HostsPath + ".powerdesk.tmp";
+            string backup;
+            try { backup = SaveBackup(expected.Bytes, backupDirectory, timestamp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException("Backup failed. Check the backups folder. The hosts file was left unchanged.", ex);
+            }
+            return ReplaceExisting(temp, expected, backup);
+        });
+    }
+
+    private HostsWriteResult ReplaceExisting(string temp, HostsSnapshot expected, string backup)
+    {
+        // Deny in-place writes during the final check and swap. Replace requires delete sharing,
+        // so another process can still rename the file between these two Windows operations.
+        using var source = OpenForReplacement();
+        if (!expected.Matches(ReadBytes())) throw new HostsChangedException();
+
+        var attributes = File.GetAttributes(HostsPath);
+        var readOnly = attributes.HasFlag(FileAttributes.ReadOnly);
+        if (readOnly) File.SetAttributes(HostsPath, attributes & ~FileAttributes.ReadOnly);
+        var replaced = false;
+        var restored = true;
         try
         {
-            File.WriteAllText(temp, normalized, HostProfilesLogic.WriteEncoding);
-            if (exists)
-            {
-                // ReplaceFile keeps the original's identity (creation time, DACL, streams) and is atomic on NTFS.
-                try { File.Replace(temp, HostsPath, destinationBackupFileName: null, ignoreMetadataErrors: true); }
-                catch (PlatformNotSupportedException) { File.Move(temp, HostsPath, overwrite: true); }
-            }
-            else
-            {
-                File.Move(temp, HostsPath);
-            }
+            File.Replace(temp, HostsPath, destinationBackupFileName: null);
+            replaced = true;
         }
         finally
         {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-            if (original is not null)
+            if (readOnly)
             {
-                try { File.SetAttributes(HostsPath, original.Value); } catch { }
+                try { File.SetAttributes(HostsPath, attributes); }
+                catch (Exception ex) when (replaced && ex is IOException or UnauthorizedAccessException)
+                {
+                    restored = false;
+                }
             }
         }
-        return backupPath;
+        return new(backup, restored);
+    }
+
+    private FileStream OpenForReplacement()
+    {
+        try { return File.Open(HostsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
+        catch (FileNotFoundException) { throw new HostsChangedException(); }
+    }
+
+    private static string SaveBackup(byte[] original, string directory, DateTime timestamp)
+    {
+        Directory.CreateDirectory(directory);
+        return WriteStaged(directory, original, temp =>
+        {
+            for (var number = 1; ; number++)
+            {
+                var path = Path.Combine(directory, HostProfilesLogic.BackupFileName(timestamp, number));
+                try
+                {
+                    File.Move(temp, path);
+                    return path;
+                }
+                catch (IOException) when (File.Exists(path)) { }
+            }
+        });
+    }
+
+    /// <summary>Returns the exported path, or null if the destination would bypass Apply.</summary>
+    public string? Export(string path, string content)
+    {
+        var destination = Path.GetFullPath(path);
+        if (destination.Equals(Path.GetFullPath(HostsPath), StringComparison.OrdinalIgnoreCase)) return null;
+        return WriteStaged(Path.GetDirectoryName(destination)!, HostProfilesLogic.EncodeForWrite(content), temp =>
+        {
+            if (File.Exists(destination)) File.Replace(temp, destination, destinationBackupFileName: null);
+            else File.Move(temp, destination);
+            return destination;
+        });
+    }
+
+    private static T WriteStaged<T>(string directory, byte[] bytes, Func<string, T> commit)
+    {
+        var temp = Path.Combine(directory, $".powerdesk.{Guid.NewGuid():N}.tmp");
+        var stream = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (stream)
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            return commit(temp);
+        }
+        catch
+        {
+            File.Delete(temp);
+            throw;
+        }
     }
 
     /// <summary>Flushes the Windows DNS resolver cache so new hosts entries take effect immediately.</summary>
-    public static bool FlushDns()
-    {
-        try { return DnsFlushResolverCache(); }
-        catch { return false; }
-    }
+    public static bool FlushDns() => DnsFlushResolverCache();
 
     [DllImport("dnsapi.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -25,8 +25,11 @@ public sealed partial class HostProfilesViewModel : ObservableObject
     private readonly RecentActionsService _recent;
     private readonly PermissionService _permissions;
     private readonly IConfirmationService _confirm;
-    private readonly HostsFileService _hostsFile = new();
+    private readonly HostsFileService _hostsFile;
+    private readonly Func<bool> _flushDns;
     private readonly string _settingsPath;
+    private HostsSnapshot? _loadedHosts;
+    private HostsPreview? _preview;
     private HostProfilesSettings _settings = new();
     private bool _settingsLoaded;
 
@@ -44,17 +47,23 @@ public sealed partial class HostProfilesViewModel : ObservableObject
     [ObservableProperty] private string _selectedProfileSummary = string.Empty;
     [ObservableProperty] private string _newProfileName = string.Empty;
     [ObservableProperty] private DateTime? _lastLoaded;
+    [ObservableProperty] private string? _reloadNotice;
+
+    public string ChangeSummary => _preview?.Summary ?? (SelectedProfile is null
+        ? "Select a profile to review changes." : "Reload hosts to compare this profile.");
+    public string ChangeDetails => _preview?.Details ?? string.Empty;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ApplySelectedProfileCommand))]
     [NotifyCanExecuteChangedFor(nameof(LoadCurrentHostsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCurrentAsProfileCommand))]
     private bool _isApplying;
 
-    public bool IsAdmin => _permissions.IsAdministrator;
+    public bool IsAdmin { get; }
     public int ProfileCount => Profiles.Count;
     public bool HasProfiles => Profiles.Count > 0;
     public string HostsPath => _hostsFile.HostsPath;
-    public string BackupsFolder => PathService.ModuleDir("HostProfiles");
+    public string BackupsFolder { get; }
 
     public HostProfilesViewModel(
         ILogger log,
@@ -63,6 +72,22 @@ public sealed partial class HostProfilesViewModel : ObservableObject
         RecentActionsService recent,
         PermissionService permissions,
         IConfirmationService confirm)
+        : this(log, storage, status, recent, permissions, confirm, new HostsFileService(),
+            PathService.ModuleDir("HostProfiles"), permissions.IsAdministrator, HostsFileService.FlushDns)
+    {
+    }
+
+    internal HostProfilesViewModel(
+        ILogger log,
+        JsonStorageService storage,
+        StatusService status,
+        RecentActionsService recent,
+        PermissionService permissions,
+        IConfirmationService confirm,
+        HostsFileService hostsFile,
+        string moduleDirectory,
+        bool isAdmin,
+        Func<bool> flushDns)
     {
         _log = log;
         _storage = storage;
@@ -70,7 +95,11 @@ public sealed partial class HostProfilesViewModel : ObservableObject
         _recent = recent;
         _permissions = permissions;
         _confirm = confirm;
-        _settingsPath = PathService.ModuleSettingsFile("HostProfiles");
+        _hostsFile = hostsFile;
+        _flushDns = flushDns;
+        IsAdmin = isAdmin;
+        BackupsFolder = moduleDirectory;
+        _settingsPath = Path.Combine(moduleDirectory, "settings.json");
     }
 
     public async Task InitializeAsync()
@@ -91,43 +120,63 @@ public sealed partial class HostProfilesViewModel : ObservableObject
         if (_settingsLoaded) await SaveAsync();
     }
 
-    private async Task<bool> SaveAsync()
+    private async Task<bool> SaveAsync(bool announceFailure = true)
     {
         _settings.Profiles = Profiles.ToList();
         if (_settingsLoaded && await _storage.SaveAsync(_settingsPath, _settings)) return true;
-        _status.Set("Profile changes are in memory only. PowerDesk could not save them.", StatusKind.Warning);
+        if (announceFailure)
+            _status.Set("Profile changes are in memory only. PowerDesk could not save them.", StatusKind.Warning);
         return false;
     }
 
     private bool CanLoad => !IsApplying;
 
     [RelayCommand(CanExecute = nameof(CanLoad))]
-    private void LoadCurrentHosts() => LoadHosts(announce: true);
+    private void LoadCurrentHosts()
+    {
+        if (!IsApplying) LoadHosts(announce: true);
+    }
 
-    private void LoadHosts(bool announce)
+    private void LoadHosts(bool announce, string? applied = null)
     {
         try
         {
-            CurrentHosts = _hostsFile.Read();
-            CurrentHostsSummary = HostProfilesLogic.Summarize(CurrentHosts).Label;
-            LastLoaded = DateTime.Now;
-            if (announce) _status.Set("Hosts file loaded.", StatusKind.Success);
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            _log.Error("Load hosts file (access denied)", ex);
-            _status.Set("Access to the hosts file was denied. Relaunch as administrator to read it.", StatusKind.Error);
+            var snapshot = _hostsFile.Read();
+            if (applied is not null && !snapshot.Matches(HostProfilesLogic.EncodeForWrite(applied)))
+            {
+                SetSource(null, "The hosts file changed again after apply. Choose Reload hosts (F5) to review it.");
+                return;
+            }
+            SetSource(snapshot);
+            if (announce)
+                _status.Set(snapshot.Bytes is null ? "No hosts file exists yet." : "Hosts file loaded.", StatusKind.Success);
         }
         catch (Exception ex)
         {
             _log.Error("Load hosts file", ex);
-            _status.Set("Could not read the hosts file.", StatusKind.Error);
+            SetSource(null, "Could not read the hosts file. Check access and choose Reload hosts (F5).");
+            if (announce) _status.Set(ReloadNotice!, StatusKind.Error);
         }
     }
 
-    [RelayCommand]
+    private void SetSource(HostsSnapshot? source, string? notice = null)
+    {
+        _loadedHosts = source;
+        ReloadNotice = notice;
+        CurrentHosts = source?.Content ?? string.Empty;
+        CurrentHostsSummary = source is null ? "Reload required"
+            : source.Bytes is null ? "No hosts file on disk" : HostProfilesLogic.Summarize(CurrentHosts).Label;
+        LastLoaded = source is null ? null : DateTime.Now;
+        UpdatePreview();
+        SaveCurrentAsProfileCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanSnapshot => !IsApplying && _loadedHosts?.Bytes is not null;
+
+    [RelayCommand(CanExecute = nameof(CanSnapshot))]
     private async Task SaveCurrentAsProfileAsync()
     {
+        if (!CanSnapshot) return;
         var name = ResolveNewProfileName($"Hosts {DateTime.Now:yyyy-MM-dd HHmm}");
         if (name is null) return;
 
@@ -208,6 +257,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
     /// </summary>
     public async Task ImportProfilesFromPathsAsync(IEnumerable<string>? paths)
     {
+        if (IsApplying) return;
         var candidates = (paths ?? [])
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => p.Trim())
@@ -291,10 +341,27 @@ public sealed partial class HostProfilesViewModel : ObservableObject
                 Filter = "Text files (*.txt)|*.txt|All files|*.*",
                 AddExtension = true,
             };
-            if (dlg.ShowDialog() != true) return;
-            File.WriteAllText(dlg.FileName, HostProfilesLogic.NormalizeForWrite(profile.Content), HostProfilesLogic.WriteEncoding);
+            if (dlg.ShowDialog() == true) ExportProfile(profile, dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Export hosts profile (picker)", ex);
+            _status.Set("Could not open the file picker.", StatusKind.Warning);
+        }
+    }
+
+    internal void ExportProfile(HostProfile profile, string path)
+    {
+        try
+        {
+            var exported = _hostsFile.Export(path, profile.Content);
+            if (exported is null)
+            {
+                _status.Set("Choose another export location. Use Apply to change the hosts file.", StatusKind.Warning);
+                return;
+            }
             _recent.Add("HostProfiles", $"Exported hosts profile: {profile.Name}");
-            _status.Set($"Exported '{profile.Name}' to {Path.GetFileName(dlg.FileName)}.", StatusKind.Success);
+            _status.Set($"Exported '{profile.Name}' to {Path.GetFileName(exported)}.", StatusKind.Success);
         }
         catch (Exception ex)
         {
@@ -364,11 +431,12 @@ public sealed partial class HostProfilesViewModel : ObservableObject
         _status.Set($"Profile '{profile.Name}' saved.", StatusKind.Success);
     }
 
-    private bool CanApply => IsAdmin && !IsApplying && SelectedProfile is not null;
+    private bool CanApply => IsAdmin && !IsApplying && _preview is { HasChanges: true };
 
     [RelayCommand(CanExecute = nameof(CanApply))]
     private async Task ApplySelectedProfileAsync()
     {
+        if (IsApplying) return;
         var profile = SelectedProfile;
         if (profile is null)
         {
@@ -381,51 +449,86 @@ public sealed partial class HostProfilesViewModel : ObservableObject
             return;
         }
 
-        var summary = HostProfilesLogic.Summarize(profile.Content);
+        if (_loadedHosts is not { } source || _preview is not { HasChanges: true } preview)
+        {
+            _status.Set(ReloadNotice ?? ChangeSummary, ReloadNotice is null ? StatusKind.Info : StatusKind.Warning);
+            return;
+        }
+
+        var name = profile.Name;
+        var content = HostProfilesLogic.NormalizeForWrite(profile.Content);
+        var summary = HostProfilesLogic.Summarize(content);
         var warning = summary.Invalid > 0
-            ? $"\n\nWarning: {summary.Invalid} line(s) do not look like valid hosts entries and will be ignored by Windows."
+            ? "\nWindows may ignore invalid lines."
             : string.Empty;
+        var backupNote = source.Bytes is null ? "There is no previous file to back up."
+            : "PowerDesk will back up the original file first.";
         if (!_confirm.Confirm(
-                $"Apply '{profile.Name}' to the Windows hosts file?\n\n{summary.Label}.{warning}\n\nA timestamped backup of the current file is made first.",
+                $"Apply '{name}' to the Windows hosts file?\n\n{preview.Summary}\n" +
+                $"Current file · {CurrentHostsSummary}\nAfter apply · {summary.Label}{warning}\n\n{backupNote}",
                 "Apply hosts profile", destructive: true))
             return;
 
         IsApplying = true;
         try
         {
-            var content = profile.Content ?? string.Empty;
-            var backupDir = PathService.ModuleDir("HostProfiles");
-            var backup = await Task.Run(() => _hostsFile.WriteWithBackup(content, backupDir, DateTime.Now));
-            var flushed = await Task.Run(HostsFileService.FlushDns);
+            var result = await TryWriteHostsAsync(source, content);
+            if (result is null) return;
 
-            LoadHosts(announce: false);
+            // The write has committed. Later failures must not report that the file was unchanged.
+            _recent.Add("HostProfiles", $"Applied hosts profile: {name}");
             profile.UpdatedAt = DateTime.Now;
-            _recent.Add("HostProfiles", $"Applied hosts profile: {profile.Name}");
+            var warnings = new List<string>();
+            if (!result.ReadOnlyRestored) warnings.Add("Could not restore the read-only attribute.");
+            if (!await Task.Run(TryFlushDns)) warnings.Add("DNS cache could not be flushed.");
+            LoadHosts(announce: false, applied: content);
+            if (ReloadNotice is not null) warnings.Add(ReloadNotice);
+            if (!await SaveAsync(announceFailure: false)) warnings.Add("Profile changes are in memory only.");
 
-            var backupNote = backup is null ? "No previous hosts file existed." : $"Backup: {Path.GetFileName(backup)}.";
-            var dnsNote = flushed ? " DNS cache flushed." : " DNS cache could not be flushed; run 'ipconfig /flushdns' if changes do not take effect.";
-            _status.Set($"Hosts profile applied. {backupNote}{dnsNote}", flushed ? StatusKind.Success : StatusKind.Warning);
+            var backup = result.BackupPath is null ? "No previous hosts file existed." : $"Backed up to {Path.GetFileName(result.BackupPath)}.";
+            var outcome = warnings.Count == 0 ? "DNS cache flushed." : string.Join(" ", warnings);
+            _status.Set($"Hosts profile applied. {outcome} {backup}", warnings.Count == 0 ? StatusKind.Success : StatusKind.Warning);
+        }
+        finally { IsApplying = false; }
+    }
+
+    private async Task<HostsWriteResult?> TryWriteHostsAsync(HostsSnapshot source, string content)
+    {
+        try
+        {
+            return await Task.Run(() => _hostsFile.WriteWithBackup(source, content, BackupsFolder, DateTime.Now));
+        }
+        catch (HostsChangedException)
+        {
+            SetSource(null, "The hosts file changed outside PowerDesk. Choose Reload hosts (F5) to compare it with your edits.");
+            _status.Set(ReloadNotice!, StatusKind.Warning);
         }
         catch (UnauthorizedAccessException ex)
         {
             _log.Error("Apply hosts profile (access denied)", ex);
-            _status.Set("Access denied writing the hosts file. Antivirus or Controlled Folder Access may be protecting it.", StatusKind.Error);
+            _status.Set("Access denied. Check permissions on the hosts file and backups folder.", StatusKind.Error);
         }
         catch (IOException ex)
         {
             _log.Error("Apply hosts profile (I/O)", ex);
-            _status.Set($"Could not write the hosts file: {ex.Message}", StatusKind.Error);
+            _status.Set($"Could not apply the hosts profile. {ex.Message}", StatusKind.Error);
         }
         catch (Exception ex)
         {
             _log.Error("Apply hosts profile", ex);
             _status.Set("Could not write the hosts file. See logs.", StatusKind.Error);
         }
-        finally
+        return null;
+    }
+
+    private bool TryFlushDns()
+    {
+        try { return _flushDns(); }
+        catch (Exception ex)
         {
-            IsApplying = false;
+            _log.Error("Flush DNS after applying hosts", ex);
+            return false;
         }
-        await SaveAsync();
     }
 
     [RelayCommand]
@@ -456,7 +559,17 @@ public sealed partial class HostProfilesViewModel : ObservableObject
     {
         SelectedProfileSummary = SelectedProfile is null
             ? string.Empty
-            : HostProfilesLogic.Summarize(SelectedProfile.Content).Label;
+            : HostProfilesLogic.Summarize(HostProfilesLogic.NormalizeForWrite(SelectedProfile.Content)).Label;
+        UpdatePreview();
+    }
+
+    private void UpdatePreview()
+    {
+        _preview = SelectedProfile is not null && _loadedHosts is not null
+            ? HostProfilesLogic.Preview(_loadedHosts, SelectedProfile.Content) : null;
+        OnPropertyChanged(nameof(ChangeSummary));
+        OnPropertyChanged(nameof(ChangeDetails));
+        ApplySelectedProfileCommand.NotifyCanExecuteChanged();
     }
 
     private void NotifyProfilesChanged()
