@@ -110,15 +110,8 @@ public sealed partial class PathEditorViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
-        try
-        {
-            _settings = await _storage.LoadAsync(_settingsPath, () => new PathEditorSettings());
-        }
-        catch (Exception ex)
-        {
-            _log.Error("PathEditor settings load", ex);
-            _settings = new PathEditorSettings();
-        }
+        _settings = await _storage.LoadAsync(_settingsPath, () => new PathEditorSettings(),
+            s => s.Backups.All(b => b is not null && Enum.IsDefined(b.Scope)));
         UiDispatcher.Invoke(() =>
         {
             Backups.Clear();

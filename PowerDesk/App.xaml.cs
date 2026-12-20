@@ -47,6 +47,7 @@ public partial class App : Application
     public StartupPilotModule? StartupPilotModule { get; private set; }
 
     public MainWindow? Shell { get; private set; }
+    private bool _settingsLoaded;
     private bool _skipShutdownPersistence;
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _activationEvent;
@@ -106,7 +107,9 @@ public partial class App : Application
         Storage = new JsonStorageService(Logger);
         Icons = new IconService(Logger);
 
-        Settings = await Storage.LoadAsync(PathService.SettingsFile, () => new AppSettings());
+        Settings = await Storage.LoadAsync(PathService.SettingsFile, () => new AppSettings(),
+            s => Enum.IsDefined(s.Theme));
+        _settingsLoaded = true;
         ThemeService.Apply(Settings.Theme);
 
         // A portable exe gets moved and renamed; keep the Run entry pointing at wherever we are now,
@@ -190,6 +193,11 @@ public partial class App : Application
         // a failure in one is logged and never blocks the others.
         Status.Set("Loading tools…");
         await Task.WhenAll(Modules.Modules.Select(InitializeModuleAsync));
+        if (Storage.ReadOnlyPaths.Count > 0)
+        {
+            var files = Storage.ReadOnlyPaths.Select(path => Path.GetRelativePath(PathService.Root, path));
+            Shell.ShowSettingsWarning(string.Join(", ", files));
+        }
         Logger.Info("All modules initialized.");
     }
 
@@ -259,7 +267,7 @@ public partial class App : Application
     }
 
     public Task<bool> SaveSettingsAsync()
-        => Storage.SaveAsync(PathService.SettingsFile, Settings);
+        => _settingsLoaded ? Storage.SaveAsync(PathService.SettingsFile, Settings) : Task.FromResult(false);
 
     protected override void OnExit(ExitEventArgs e)
     {

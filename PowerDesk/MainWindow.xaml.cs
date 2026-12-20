@@ -133,6 +133,13 @@ public partial class MainWindow : Window
 
     private void OnStatusChanged(object? sender, PropertyChangedEventArgs e) => RefreshStatus();
 
+    internal void ShowSettingsWarning(string files)
+    {
+        SettingsWarning.Text = $"PowerDesk couldn't load {files} safely. Saving to these files is paused. " +
+            "Choose Settings → Open settings folder. Exit PowerDesk, repair or move the affected files, then restart.";
+        SettingsWarning.Visibility = Visibility.Visible;
+    }
+
     private void RefreshStatus()
     {
         var app = App.Instance;

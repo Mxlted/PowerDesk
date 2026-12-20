@@ -8,8 +8,8 @@ using PowerDesk.Core.Logging;
 namespace PowerDesk.Core.Storage;
 
 /// <summary>
-/// Atomic JSON read/write. On write, content is staged to <c>file.tmp</c> then File.Replace-d into place.
-/// On read, if the primary file is missing or unreadable we fall back to the <c>.tmp</c> if present, then defaults.
+/// Stages settings beside the destination. A failed load protects that file from
+/// automatic saves, including the saves performed when Windows signs out.
 /// </summary>
 public sealed class JsonStorageService
 {
@@ -18,28 +18,48 @@ public sealed class JsonStorageService
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
+        RespectNullableAnnotations = true,
     };
 
     private readonly ILogger _log;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly HashSet<string> _readOnly = new(StringComparer.OrdinalIgnoreCase);
+
+    // The shell reads this once all settings have loaded.
+    internal IReadOnlyCollection<string> ReadOnlyPaths => _readOnly;
 
     public JsonStorageService(ILogger log) => _log = log;
 
-    public async Task<T> LoadAsync<T>(string path, Func<T> factory)
+    public async Task<T> LoadAsync<T>(string path, Func<T> factory, Func<T, bool>? isValid = null) where T : class
     {
+        path = Path.GetFullPath(path);
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var result = TryRead<T>(path);
-            if (result is not null) return result;
-
-            var tmp = path + ".tmp";
-            result = TryRead<T>(tmp);
-            if (result is not null)
+            var (primary, state) = await ReadAsync(path, isValid).ConfigureAwait(false);
+            if (primary is not null)
             {
-                _log.Warn($"Recovered settings from tmp: {tmp}");
-                return result;
+                _readOnly.Remove(path);
+                return primary;
             }
+
+            // Older builds could leave a .bak during a replacement. Prefer the more recent staged file.
+            var firstRun = state == ReadState.Missing;
+            foreach (var candidate in new[] { path + ".tmp", path + ".bak" })
+            {
+                var (recovered, candidateState) = await ReadAsync(candidate, isValid).ConfigureAwait(false);
+                firstRun &= candidateState == ReadState.Missing;
+                if (recovered is null) continue;
+
+                // Promote before another save can truncate the only readable copy.
+                if (state != ReadState.Unavailable && TryRestore(candidate, path, state))
+                    _readOnly.Remove(path);
+                else
+                    _readOnly.Add(path);
+                return recovered;
+            }
+            if (firstRun) _readOnly.Remove(path);
+            else _readOnly.Add(path);
             return factory();
         }
         finally { _gate.Release(); }
@@ -47,55 +67,77 @@ public sealed class JsonStorageService
 
     public async Task<bool> SaveAsync<T>(string path, T value)
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            path = Path.GetFullPath(path);
+            // Snapshot mutable view-model data on the caller's thread before waiting for other writes.
+            ArgumentNullException.ThrowIfNull(value);
+            var json = JsonSerializer.Serialize(value, Options);
+            await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
+                if (_readOnly.Contains(path))
+                {
+                    _log.Warn($"Skipped save to protect unreadable settings: {path}");
+                    return false;
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var tmp = path + ".tmp";
-                var json = JsonSerializer.Serialize(value, Options);
                 await File.WriteAllTextAsync(tmp, json).ConfigureAwait(false);
-
                 if (File.Exists(path))
                 {
-                    var backup = path + ".bak";
-                    try { File.Replace(tmp, path, backup, ignoreMetadataErrors: true); }
-                    catch (PlatformNotSupportedException)
-                    {
-                        File.Copy(tmp, path, overwrite: true);
-                        File.Delete(tmp);
-                    }
-                    try { if (File.Exists(backup)) File.Delete(backup); } catch { }
+                    try { File.Replace(tmp, path, null, ignoreMetadataErrors: true); }
+                    catch (PlatformNotSupportedException) { File.Move(tmp, path, overwrite: true); }
                 }
-                else
-                {
-                    File.Move(tmp, path);
-                }
+                else File.Move(tmp, path);
                 return true;
             }
-            catch (Exception ex)
-            {
-                _log.Error($"Save failed for {path}: {ex.Message}", ex);
-                return false;
-            }
+            finally { _gate.Release(); }
         }
-        finally { _gate.Release(); }
+        catch (Exception ex)
+        {
+            _log.Error($"Save failed for {path}: {ex.Message}", ex);
+            return false;
+        }
     }
 
-    private T? TryRead<T>(string path)
+    private enum ReadState { Valid, Missing, Invalid, Unavailable }
+
+    private async Task<(T? Value, ReadState State)> ReadAsync<T>(string path, Func<T, bool>? isValid) where T : class
     {
         try
         {
-            if (!File.Exists(path)) return default;
-            var json = File.ReadAllText(path);
-            if (string.IsNullOrWhiteSpace(json)) return default;
-            return JsonSerializer.Deserialize<T>(json, Options);
+            // File.Exists also returns false for access errors. Only a missing file is a clean first run.
+            var json = await File.ReadAllTextAsync(path).ConfigureAwait(false);
+            var value = JsonSerializer.Deserialize<T>(json, Options);
+            if (value is null || isValid?.Invoke(value) == false)
+                throw new JsonException("Invalid settings data.");
+            return (value, ReadState.Valid);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return (null, ReadState.Missing);
         }
         catch (Exception ex)
         {
             _log.Warn($"Read failed for {path}: {ex.Message}");
-            return default;
+            return (null, ex is JsonException ? ReadState.Invalid : ReadState.Unavailable);
+        }
+    }
+
+    private bool TryRestore(string candidate, string path, ReadState state)
+    {
+        try
+        {
+            if (state == ReadState.Missing) File.Move(candidate, path);
+            else File.Replace(candidate, path, $"{path}.unreadable-{Guid.NewGuid():N}");
+            _log.Warn($"Recovered settings from {candidate}.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not restore {candidate}: {ex.Message}");
+            return false;
         }
     }
 }

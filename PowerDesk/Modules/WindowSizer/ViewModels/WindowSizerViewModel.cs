@@ -119,13 +119,11 @@ public sealed partial class WindowSizerViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
-        WindowSizerSettings loaded;
-        try { loaded = await _storage.LoadAsync(_settingsPath, () => new WindowSizerSettings()); }
-        catch (Exception ex)
-        {
-            _log.Error("WindowSizer settings load", ex);
-            loaded = new WindowSizerSettings();
-        }
+        var loaded = await _storage.LoadAsync(_settingsPath, () => new WindowSizerSettings(),
+            s => s.SizePresets.All(p => p is not null)
+              && s.LayoutPresets.All(p => p is not null)
+              && s.Hotkeys.All(h => h is not null));
+        if (_shutdown) return;
         Settings = WindowSizerLogic.Sanitize(loaded);
 
         SizePresets.Clear();
@@ -163,22 +161,15 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         if (_initialized) await SaveAsync();
     }
 
-    private async Task SaveAsync()
+    private async Task<bool> SaveAsync()
     {
-        try
-        {
-            Settings.SizePresets = SizePresets.ToList();
-            Settings.LayoutPresets = LayoutPresets.ToList();
-            Settings.Hotkeys = Hotkeys.ToList();
-            Settings.AutoRefreshSeconds = AutoRefreshSeconds;
-            if (!await _storage.SaveAsync(_settingsPath, Settings))
-                _status.Set("WindowSizer settings could not be saved.", StatusKind.Warning);
-        }
-        catch (Exception ex)
-        {
-            _log.Error("WindowSizer settings save", ex);
-            _status.Set("WindowSizer settings could not be saved.", StatusKind.Warning);
-        }
+        Settings.SizePresets = SizePresets.ToList();
+        Settings.LayoutPresets = LayoutPresets.ToList();
+        Settings.Hotkeys = Hotkeys.ToList();
+        Settings.AutoRefreshSeconds = AutoRefreshSeconds;
+        if (_initialized && await _storage.SaveAsync(_settingsPath, Settings)) return true;
+        _status.Set("WindowSizer changes are in memory only. PowerDesk could not save them.", StatusKind.Warning);
+        return false;
     }
 
     /// <summary>Fire-and-forget save that can never surface as an unobserved exception.</summary>
@@ -215,6 +206,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     public void OnShellVisibilityChanged(bool visible)
     {
         _shellVisible = visible;
+        if (!_initialized || _shutdown) return;
         if (visible) { ApplyAutoRefresh(); QueueRefresh(); }
         else _refreshTimer.Stop();
     }
@@ -432,7 +424,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         SizePresets.Add(preset);
         SelectedSizePreset = preset;
         NewPresetName = string.Empty;
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set("Preset added.", StatusKind.Success);
     }
 
@@ -443,7 +435,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         if (preset is null) { _status.Set("Pick a size preset to remove.", StatusKind.Warning); return; }
         if (!SizePresets.Remove(preset)) return;
         if (SelectedSizePreset == preset) SelectedSizePreset = null;
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set("Preset removed.", StatusKind.Info);
     }
 
@@ -453,7 +445,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         SizePresets.Clear();
         SelectedSizePreset = null;
         foreach (var p in WindowSizerSettings.DefaultSizePresets()) SizePresets.Add(p);
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set("Size presets reset.", StatusKind.Info);
     }
 
@@ -485,7 +477,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         LayoutPresets.Add(preset);
         SelectedLayoutPreset = preset;
         NewLayoutName = string.Empty;
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set("Layout captured.", StatusKind.Success);
     }
 
@@ -520,7 +512,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         if (preset is null) { _status.Set("Pick a layout to remove.", StatusKind.Warning); return; }
         if (!LayoutPresets.Remove(preset)) return;
         if (SelectedLayoutPreset == preset) SelectedLayoutPreset = null;
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set("Layout removed.", StatusKind.Info);
     }
 
@@ -540,8 +532,8 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         }
         Hotkeys.Add(binding);
         SelectedHotkey = binding;
-        await SaveAsync();
         RefreshHotkeyRegistrations();
+        if (!await SaveAsync()) return;
         if (!HasHotkeyWarning) _status.Set($"Hotkey added: {binding.DisplayText} → {binding.ActionLabel}", StatusKind.Success);
     }
 
@@ -550,8 +542,8 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     {
         if (binding is null || binding.Enabled == enabled) return;
         binding.Enabled = enabled;
-        await SaveAsync();
         RefreshHotkeyRegistrations();
+        if (!await SaveAsync()) return;
         if (!HasHotkeyWarning)
             _status.Set(enabled ? $"Hotkey enabled: {binding.ActionLabel}" : $"Hotkey disabled: {binding.ActionLabel}",
                         StatusKind.Info);
@@ -567,8 +559,8 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         if (binding is null) { _status.Set("Pick a hotkey to remove.", StatusKind.Warning); return; }
         if (!Hotkeys.Remove(binding)) return;
         if (SelectedHotkey == binding) SelectedHotkey = null;
-        await SaveAsync();
         RefreshHotkeyRegistrations();
+        if (!await SaveAsync()) return;
         _status.Set($"Hotkey removed: {binding.DisplayText}", StatusKind.Info);
     }
 

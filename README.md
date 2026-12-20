@@ -117,6 +117,8 @@ Modules\HostProfiles\hosts-backup-*    hosts-file backups
 Modules\PathEditor\settings.json       PATH backup history
 ```
 
+If a settings file is missing or damaged, PowerDesk looks for a readable `.tmp` or `.bak` copy next to it. When it restores a damaged file, it keeps the original with a `.unreadable-…` suffix. If recovery fails, a warning lists the affected files and PowerDesk pauses saving to them. Use **Settings → Open settings folder**, exit PowerDesk, then repair or move those files before restarting.
+
 No data is ever sent off your machine. To wipe everything: Settings → "Reset all data", or delete the folder above.
 
 ---

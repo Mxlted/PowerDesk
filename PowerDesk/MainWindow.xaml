@@ -143,14 +143,18 @@
         <!-- Content area + status bar -->
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <ContentControl x:Name="ContentHost" Grid.Row="0" Margin="0"/>
+            <TextBlock x:Name="SettingsWarning" Visibility="Collapsed" Padding="16,8" TextWrapping="Wrap"
+                       Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource WarningBrush}"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <ContentControl x:Name="ContentHost" Grid.Row="1" Margin="0"/>
 
             <!-- Status bar -->
-            <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}"
+            <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0"
                     Padding="16,8">
                 <Grid>

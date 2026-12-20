@@ -75,24 +75,14 @@ public sealed partial class HostProfilesViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
-        try
-        {
-            _settings = await _storage.LoadAsync(_settingsPath, () => new HostProfilesSettings());
-            _settingsLoaded = true;
-        }
-        catch (Exception ex)
-        {
-            _log.Error("HostProfiles settings load", ex);
-            _settings = new HostProfilesSettings();
-        }
-        UiDispatcher.Invoke(() =>
-        {
-            Profiles.Clear();
-            foreach (var profile in _settings.Profiles ?? []) Profiles.Add(profile);
-            SelectedProfile = Profiles.FirstOrDefault();
-            LoadHosts(announce: false);
-            NotifyProfilesChanged();
-        });
+        _settings = await _storage.LoadAsync(_settingsPath, () => new HostProfilesSettings(),
+            s => s.Profiles.All(p => p is not null));
+        Profiles.Clear();
+        foreach (var profile in _settings.Profiles) Profiles.Add(profile);
+        SelectedProfile = Profiles.FirstOrDefault();
+        _settingsLoaded = true;
+        LoadHosts(announce: false);
+        NotifyProfilesChanged();
     }
 
     /// <summary>Only saves when the settings were actually loaded, so a failed load cannot wipe saved profiles.</summary>
@@ -101,11 +91,12 @@ public sealed partial class HostProfilesViewModel : ObservableObject
         if (_settingsLoaded) await SaveAsync();
     }
 
-    private async Task SaveAsync()
+    private async Task<bool> SaveAsync()
     {
         _settings.Profiles = Profiles.ToList();
-        if (!await _storage.SaveAsync(_settingsPath, _settings))
-            _status.Set("HostProfiles settings could not be saved.", StatusKind.Warning);
+        if (_settingsLoaded && await _storage.SaveAsync(_settingsPath, _settings)) return true;
+        _status.Set("Profile changes are in memory only. PowerDesk could not save them.", StatusKind.Warning);
+        return false;
     }
 
     private bool CanLoad => !IsApplying;
@@ -142,7 +133,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
 
         var profile = new HostProfile { Name = name, Content = CurrentHosts, UpdatedAt = DateTime.Now };
         AddProfile(profile);
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set($"Saved current hosts as '{name}'.", StatusKind.Success);
     }
 
@@ -154,7 +145,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
 
         var profile = new HostProfile { Name = name, Content = DefaultHostsContent(), UpdatedAt = DateTime.Now };
         AddProfile(profile);
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set($"Created '{name}'. Edit it and press Save.", StatusKind.Info);
     }
 
@@ -266,7 +257,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
 
         if (imported.Count > 0)
         {
-            await SaveAsync();
+            if (!await SaveAsync()) return;
             _recent.Add("HostProfiles", imported.Count == 1
                 ? $"Imported hosts profile: {imported[0]}"
                 : $"Imported {imported.Count} hosts profiles.");
@@ -346,7 +337,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
         Profiles.Remove(profile);
         SelectedProfile = Profiles.Count == 0 ? null : Profiles[Math.Clamp(index, 0, Profiles.Count - 1)];
         NotifyProfilesChanged();
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set($"Deleted '{profile.Name}'.", StatusKind.Info);
     }
 
@@ -369,7 +360,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
 
         profile.Name = profile.Name.Trim();
         profile.UpdatedAt = DateTime.Now;
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _status.Set($"Profile '{profile.Name}' saved.", StatusKind.Success);
     }
 

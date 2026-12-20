@@ -136,10 +136,10 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         _initializing = true;
         try
         {
-            Settings = await _storage.LoadAsync(_settingsPath, () => new StartupPilotSettings());
-            Settings.Notes ??= new();
-            Settings.Pinned ??= new();
-            Settings.History ??= new();
+            Settings = await _storage.LoadAsync(_settingsPath, () => new StartupPilotSettings(),
+                s => s.History.All(h => h is not null)
+                  && s.Pinned.All(p => p is not null)
+                  && s.Notes.Values.All(n => n is not null));
             ShowMicrosoft = Settings.ShowMicrosoftItems;
             ConfirmBeforeDisable = Settings.ConfirmBeforeDisable;
             LastScan = Settings.LastScan;
@@ -147,10 +147,6 @@ public sealed partial class StartupPilotViewModel : ObservableObject
             History.Clear();
             foreach (var h in Settings.History) History.Add(h);
             _settingsLoaded = true;
-        }
-        catch (Exception ex)
-        {
-            _log.Error("StartupPilot settings load", ex);
         }
         finally
         {
@@ -160,7 +156,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         if (Settings.AutoScanOnLaunch) await RescanAsync();
     }
 
-    public async Task ShutdownAsync() => await SaveAsync();
+    public Task ShutdownAsync() => SaveAsync();
 
     private async Task SaveAsync()
     {

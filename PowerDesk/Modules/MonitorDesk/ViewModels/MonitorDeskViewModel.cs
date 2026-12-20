@@ -87,25 +87,17 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
-        try
-        {
-            _settings = await _storage.LoadAsync(_settingsPath, () => new MonitorDeskSettings());
-            _settingsLoaded = true;
-        }
-        catch (Exception ex)
-        {
-            _log.Error("MonitorDesk settings load", ex);
-            _settings = new MonitorDeskSettings();
-        }
+        _settings = await _storage.LoadAsync(_settingsPath, () => new MonitorDeskSettings(),
+            s => s.LayoutPresets.All(p => p is not null && p.Displays.All(d => d is not null)));
 
         LayoutPresets.Clear();
-        foreach (var preset in _settings.LayoutPresets.Where(p => p is not null))
+        foreach (var preset in _settings.LayoutPresets)
         {
-            preset.Displays ??= new List<MonitorLayoutDisplay>();
             MonitorLayoutLogic.NormalizeDisplayNumbers(preset);
             LayoutPresets.Add(preset);
         }
         SelectedLayout = LayoutPresets.FirstOrDefault();
+        _settingsLoaded = true;
         RefreshCore(announce: false);
         RaiseLayoutCounts();
 
@@ -280,7 +272,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         NewLayoutName = string.Empty;
         LayoutWarning = string.Empty;
         RaiseLayoutCounts();
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _recent.Add("MonitorDesk", $"Saved layout {preset.Name}.");
         _status.Set($"Monitor layout \"{preset.Name}\" saved.", StatusKind.Success);
     }
@@ -396,7 +388,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         }
         LayoutWarning = string.Empty;
         RaiseLayoutCounts();
-        await SaveAsync();
+        if (!await SaveAsync()) return;
         _recent.Add("MonitorDesk", $"Removed layout {preset.Name}.");
         _status.Set($"Monitor layout \"{preset.Name}\" removed.", StatusKind.Info);
     }
@@ -512,7 +504,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
             SelectedLayout = imported[0];
             LayoutWarning = string.Empty;
             RaiseLayoutCounts();
-            await SaveAsync();
+            if (!await SaveAsync()) return;
             _recent.Add("MonitorDesk", imported.Count == 1
                 ? $"Imported layout {imported[0].Name}."
                 : $"Imported {imported.Count} layouts.");
@@ -585,19 +577,12 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         return false;
     }
 
-    private async Task SaveAsync()
+    private async Task<bool> SaveAsync()
     {
         _settings.LayoutPresets = LayoutPresets.ToList();
-        try
-        {
-            if (!await _storage.SaveAsync(_settingsPath, _settings))
-                _status.Set("MonitorDesk settings could not be saved.", StatusKind.Warning);
-        }
-        catch (Exception ex)
-        {
-            _log.Error("MonitorDesk settings save", ex);
-            _status.Set("MonitorDesk settings could not be saved.", StatusKind.Warning);
-        }
+        if (_settingsLoaded && await _storage.SaveAsync(_settingsPath, _settings)) return true;
+        _status.Set("Layout changes are in memory only. PowerDesk could not save them.", StatusKind.Warning);
+        return false;
     }
 
     /// <summary>
