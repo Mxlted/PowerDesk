@@ -17,7 +17,7 @@
             <StackPanel DockPanel.Dock="Left">
                 <TextBlock Style="{StaticResource TextDisplay}" Text="FileLockFinder"/>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                           Text="Find processes that are holding file or folder handles. Drop a file or folder anywhere on this page."/>
+                           Text="Drop a file or folder to find its lock owners."/>
             </StackPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Border Style="{StaticResource Pill}" Margin="0,0,12,0"
@@ -32,7 +32,7 @@
         </DockPanel>
 
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,16">
-            <Grid>
+            <Grid IsEnabled="{Binding IsStopping, Converter={StaticResource InverseBool}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -45,6 +45,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBox Grid.Row="0" Grid.Column="0" FontFamily="Consolas"
+                         AutomationProperties.Name="File or folder path"
                          Text="{Binding TargetPath, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="Full path of the file or folder to inspect. Press Enter to scan.">
                     <TextBox.InputBindings>
@@ -54,9 +55,13 @@
                 <Button Grid.Row="0" Grid.Column="1" Content="File" Margin="8,0,0,0" Command="{Binding SelectFileCommand}"
                         ToolTip="Pick a file to inspect"/>
                 <Button Grid.Row="0" Grid.Column="2" Content="Folder" Margin="8,0,0,0" Command="{Binding SelectFolderCommand}"
-                        ToolTip="Pick a folder; every file inside (up to a cap) is checked"/>
+                        ToolTip="Check up to 512 files across 4,096 entries. Linked folders are skipped."/>
                 <Button Grid.Row="0" Grid.Column="3" Content="Scan" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}"
+                        Visibility="{Binding CanCancelScan, Converter={StaticResource InverseBoolToVis}}"
                         Command="{Binding ScanCommand}" ToolTip="Ask the Windows Restart Manager which processes hold this path (F5)"/>
+                <Button Grid.Row="0" Grid.Column="3" Content="Cancel scan" Margin="8,0,0,0"
+                        Visibility="{Binding CanCancelScan, Converter={StaticResource BoolToVis}}"
+                        Command="{Binding CancelScanCommand}"/>
 
                 <ProgressBar Grid.Row="1" Grid.ColumnSpan="4" IsIndeterminate="True" Height="3" Margin="0,10,0,0"
                              Visibility="{Binding IsScanning, Converter={StaticResource BoolToVis}}"/>
@@ -69,8 +74,19 @@
                     <TextBlock DockPanel.Dock="Right" Style="{StaticResource TextCaption}" Margin="10,0,0,0"
                                Text="{Binding LastScan, StringFormat=Last scan {0:HH:mm:ss}}"
                                Visibility="{Binding LastScan, Converter={StaticResource NullToVis}}"/>
-                    <TextBlock Text="{Binding ScanScopeLabel}" Foreground="{DynamicResource TextSecondaryBrush}"
-                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ScanScopeLabel}" TextWrapping="Wrap" VerticalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPartial}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </DockPanel>
             </Grid>
         </Border>
@@ -113,7 +129,7 @@
                         <TextBlock Text="{Binding EmptyStateText}" Style="{StaticResource TextSubtitle}"
                                    Foreground="{DynamicResource TextSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap"/>
                         <TextBlock Text="Tip: drag a file or folder onto this page to scan it immediately."
-                                   Style="{StaticResource TextCaption}" Margin="0,8,0,0" TextAlignment="Center"/>
+                                   Style="{StaticResource TextCaption}" Margin="0,8,0,0" TextAlignment="Center" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -173,8 +189,12 @@
                                        Foreground="{DynamicResource WarningBrush}"
                                        Text="Stopping a Windows system process can crash Windows or sign you out."
                                        Visibility="{Binding IsCriticalSystemProcess, Converter={StaticResource BoolToVis}}"/>
+                            <TextBlock Style="{StaticResource TextCaption}" Margin="0,12,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource WarningBrush}"
+                                       Text="Could not verify the process start time. Scan again before stopping it."
+                                       Visibility="{Binding HasVerifiedIdentity, Converter={StaticResource InverseBoolToVis}}"/>
                             <Button Content="Stop process" Style="{StaticResource DangerButton}" Margin="0,10,0,0"
-                                    ToolTip="Terminate the process after re-checking it still holds the lock (asks for confirmation)"
+                                    ToolTip="Confirm the target, then check that the same process still holds the lock before stopping it."
                                     Command="{Binding DataContext.StopProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
                         </StackPanel>
                     </ScrollViewer>

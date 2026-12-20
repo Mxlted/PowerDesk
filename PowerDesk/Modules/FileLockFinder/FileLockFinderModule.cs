@@ -25,8 +25,14 @@ public sealed class FileLockFinderModule(
     public string IconGeometry => "F1 M 6,10 V 8 A 6,6 0 0 1 18,8 V 10 H 16 V 8 A 4,4 0 0 0 8,8 V 10 Z M 3,10 H 21 V 22 H 3 Z M 13,19 V 15.9 A 1.75,1.75 0 1 0 11,15.9 V 19 Z";
     public bool RequiresAdminForFullControl => true;
 
-    public UserControl CreateView() => new FileLockFinderView(new FileLockFinderViewModel(log, status, recent, permissions, confirm));
+    private FileLockFinderViewModel? _viewModel;
+
+    public UserControl CreateView() => new FileLockFinderView(_viewModel ??= new(log, status, recent, permissions, confirm));
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public Task ShutdownAsync() => Task.CompletedTask;
+    public Task ShutdownAsync()
+    {
+        _viewModel?.InvalidateScan();
+        return Task.CompletedTask;
+    }
 }

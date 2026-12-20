@@ -1,3 +1,4 @@
+using System.IO;
 using PowerDesk.Modules.FileLockFinder.Models;
 using PowerDesk.Modules.FileLockFinder.Services;
 
@@ -14,6 +15,7 @@ public sealed class FileLockFinderTests
             AppName = app,
             ProcessName = name,
             StartTimeUtc = startUtc,
+            ObservedStartTimeUtc = startUtc,
             IsCurrentProcess = self,
             IsCriticalSystemProcess = critical,
         };
@@ -61,10 +63,10 @@ public sealed class FileLockFinderTests
         => Assert.Equal(expected, FileLockLogic.NormalizeProcessName(input));
 
     [Fact]
-    public void SameStartTime_WithinTolerance_IsTrue()
+    public void SameStartTime_EvenOneTickApart_IsFalse()
     {
         var t = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
-        Assert.True(FileLockLogic.SameStartTime(t, t.AddMilliseconds(1500)));
+        Assert.False(FileLockLogic.SameStartTime(t, t.AddTicks(1)));
     }
 
     [Fact]
@@ -78,9 +80,10 @@ public sealed class FileLockFinderTests
     public void SameStartTime_NullHandling()
     {
         var t = DateTime.UtcNow;
-        Assert.True(FileLockLogic.SameStartTime(null, null));
+        Assert.False(FileLockLogic.SameStartTime(null, null));
         Assert.False(FileLockLogic.SameStartTime(t, null));
         Assert.False(FileLockLogic.SameStartTime(null, t));
+        Assert.False(FileLockLogic.SameStartTime(DateTime.MinValue, DateTime.MinValue));
     }
 
     [Fact]
@@ -120,10 +123,13 @@ public sealed class FileLockFinderTests
     [InlineData(0, false, true, "no files")]
     [InlineData(0, false, false, "No resources")]
     [InlineData(512, true, true, "first 512")]
-    [InlineData(7, false, true, "7 file(s)")]
+    [InlineData(7, false, true, "7 files")]
     [InlineData(1, false, false, "Checked 1 file")]
     public void BuildScopeLabel_DescribesScan(int count, bool limited, bool isFolder, string expectedFragment)
-        => Assert.Contains(expectedFragment, FileLockLogic.BuildScopeLabel(count, limited, isFolder));
+        => Assert.Contains(expectedFragment, FileLockLogic.BuildScopeLabel(new FileLockScanResult
+        {
+            ResourceCount = count, ResourceLimitReached = limited, IsFolder = isFolder,
+        }));
 
     [Fact]
     public void Sort_OrdersByDisplayNameCaseInsensitiveThenPid()
@@ -145,8 +151,8 @@ public sealed class FileLockFinderTests
         var list = FileLockLogic.Dedupe(
         [
             Proc(100, startUtc: t),
-            Proc(100, startUtc: t.AddMilliseconds(500)),
-            Proc(100, startUtc: t.AddMinutes(10)),
+            Proc(100, startUtc: t),
+            Proc(100, startUtc: t.AddTicks(1)),
             Proc(200, startUtc: t),
         ]);
         Assert.Equal(3, list.Count);
@@ -182,7 +188,7 @@ public sealed class FileLockFinderTests
     [Fact]
     public void BuildStopConfirmation_CriticalHasStrongWarning()
     {
-        var text = FileLockLogic.BuildStopConfirmation(Proc(77, app: "Windows Logon"), ProcessRisk.Critical);
+        var text = FileLockLogic.BuildStopConfirmation(Proc(77, app: "Windows Logon"), ProcessRisk.Critical, "target");
         Assert.Contains("WARNING", text);
         Assert.Contains("Windows Logon", text);
         Assert.Contains("77", text);
@@ -191,7 +197,7 @@ public sealed class FileLockFinderTests
     [Fact]
     public void BuildStopConfirmation_NormalMentionsProcessAndUnsavedWork()
     {
-        var text = FileLockLogic.BuildStopConfirmation(Proc(12, app: "Notepad"), ProcessRisk.None);
+        var text = FileLockLogic.BuildStopConfirmation(Proc(12, app: "Notepad"), ProcessRisk.None, "target");
         Assert.DoesNotContain("WARNING", text);
         Assert.Contains("Notepad (PID 12)", text);
         Assert.Contains("Unsaved work", text);
@@ -207,12 +213,141 @@ public sealed class FileLockFinderTests
     [Fact]
     public void Model_KindLabelAndCanStop()
     {
-        Assert.Equal("PowerDesk", Proc(1, self: true).KindLabel);
-        Assert.False(Proc(1, self: true).CanStop);
+        var self = Proc(CurrentPid, startUtc: DateTime.UtcNow, self: true);
+        Assert.Equal("PowerDesk", self.KindLabel);
+        Assert.False(self.CanStop);
+        Assert.False(Proc(4, startUtc: DateTime.UtcNow, critical: true).CanStop);
         Assert.Equal("System", Proc(1, critical: true).KindLabel);
-        Assert.True(Proc(1, critical: true).CanStop);
+        Assert.True(Proc(77, startUtc: DateTime.UtcNow, critical: true).CanStop);
         Assert.Equal(string.Empty, Proc(1).KindLabel);
         Assert.False(Proc(1).HasKindLabel);
         Assert.Equal("Service", new LockingProcessInfo { ServiceName = "Spooler" }.KindLabel);
+    }
+
+    [Theory]
+    [InlineData(511, false)]
+    [InlineData(512, false)]
+    [InlineData(513, true)]
+    public void CollectFolder_StopsReadingAfterFirstExtraFile(int size, bool limited)
+    {
+        var reads = 0;
+        IEnumerable<(string, FileAttributes)> Files(string _)
+        {
+            for (var i = 0; i < size; i++)
+            {
+                reads++;
+                yield return ($"file-{i}", FileAttributes.Normal);
+            }
+            if (limited) throw new InvalidOperationException("Read beyond the limit.");
+        }
+
+        var (files, scope) = RestartManagerService.CollectFolder("root", default, Files);
+        Assert.Equal(size, reads);
+        Assert.Equal(Math.Min(size, 512), files.Count);
+        Assert.Equal(files.Count, scope.ResourceCount);
+        Assert.Equal(limited, scope.ResourceLimitReached);
+        Assert.Equal(limited, scope.IsPartial);
+    }
+
+    [Fact]
+    public void CollectFolder_BoundsDirectoryQueueEvenWithNoFiles()
+    {
+        IEnumerable<(string, FileAttributes)> Directories(string path)
+        {
+            Assert.Equal("root", path);
+            for (var i = 0; i <= FileLockLogic.MaxFolderEntries; i++)
+                yield return ($"dir-{i}", FileAttributes.Directory);
+            throw new InvalidOperationException("Read beyond the limit.");
+        }
+
+        var (files, scope) = RestartManagerService.CollectFolder("root", default, Directories);
+        Assert.Empty(files);
+        Assert.True(scope.IsPartial);
+        Assert.True(scope.EntryLimitReached);
+        Assert.False(scope.ResourceLimitReached);
+        Assert.Contains("folder entries", FileLockLogic.BuildScopeLabel(scope));
+        Assert.DoesNotContain("contains no files", FileLockLogic.BuildScopeLabel(scope));
+    }
+
+    [Fact]
+    public void CollectFolder_PreservesPartialReadsContinuesWithSiblingsAndSkipsLinkedFolders()
+    {
+        IEnumerable<(string, FileAttributes)> Read(string path)
+        {
+            switch (path)
+            {
+                case "root":
+                    yield return ("denied", FileAttributes.Directory);
+                    yield return ("broken", FileAttributes.Directory);
+                    yield return ("cycle", FileAttributes.Directory | FileAttributes.ReparsePoint);
+                    yield return ("other", FileAttributes.Directory);
+                    yield return ("hidden", FileAttributes.Hidden);
+                    break;
+                case "denied": throw new UnauthorizedAccessException();
+                case "broken":
+                    yield return ("first", FileAttributes.Normal);
+                    throw new IOException();
+                case "other":
+                    yield return ("placeholder", FileAttributes.ReparsePoint);
+                    break;
+                default: throw new InvalidOperationException("Followed a folder link.");
+            }
+        }
+
+        var (files, scope) = RestartManagerService.CollectFolder("root", default, Read);
+        Assert.Equal(["hidden", "first", "placeholder"], files);
+        Assert.True(scope.IsPartial);
+        Assert.Equal(2, scope.UnreadableFolders);
+        Assert.Equal(1, scope.SkippedLinks);
+        var label = FileLockLogic.BuildScopeLabel(scope);
+        Assert.Contains("3 files", label);
+        Assert.Contains("2 folders", label);
+        Assert.Contains("folder link", label);
+    }
+
+    [Fact]
+    public void CollectFolder_CancellationDuringEnumerationDisposesEnumerator()
+    {
+        using var source = new CancellationTokenSource();
+        var disposed = false;
+        IEnumerable<(string, FileAttributes)> Read(string _)
+        {
+            try
+            {
+                yield return ("one", FileAttributes.Normal);
+                source.Cancel();
+                yield return ("two", FileAttributes.Normal);
+                throw new InvalidOperationException("Read past cancellation.");
+            }
+            finally { disposed = true; }
+        }
+
+        Assert.Throws<OperationCanceledException>(() => RestartManagerService.CollectFolder("root", source.Token, Read));
+        Assert.True(disposed);
+        Assert.Throws<OperationCanceledException>(() => new RestartManagerService().FindLockingProcesses("missing", source.Token));
+    }
+
+    [Fact]
+    public void CollectFolder_DisposableTreeIncludesNestedAndHiddenFilesAndReleasesHandles()
+    {
+        var root = Directory.CreateTempSubdirectory("PowerDeskTests-");
+        try
+        {
+            var empty = new RestartManagerService().FindLockingProcesses(root.FullName);
+            Assert.True(empty.IsFolder);
+            Assert.False(empty.IsPartial);
+            Assert.Equal(0, empty.ResourceCount);
+            var nested = root.CreateSubdirectory("sub");
+            var first = Path.Combine(root.FullName, "hidden.txt");
+            var second = Path.Combine(nested.FullName, "child.txt");
+            File.WriteAllText(first, "");
+            File.SetAttributes(first, FileAttributes.Hidden);
+            File.WriteAllText(second, "");
+            var (files, scope) = RestartManagerService.CollectFolder(root.FullName, default);
+            Assert.Equal([first, second], files);
+            Assert.False(scope.IsPartial);
+            Assert.Equal(2, scope.ResourceCount);
+        }
+        finally { root.Delete(recursive: true); }
     }
 }

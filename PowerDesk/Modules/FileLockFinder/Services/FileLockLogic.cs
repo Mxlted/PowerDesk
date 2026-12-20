@@ -26,8 +26,8 @@ internal static class FileLockLogic
     /// <summary>Upper bound on files registered with the Restart Manager for a folder scan.</summary>
     internal const int MaxRegisteredResources = 512;
 
-    /// <summary>Two process start times within this window are treated as the same process.</summary>
-    internal const double StartTimeToleranceSeconds = 2;
+    /// <summary>Also bound traversal and the directory queue in trees with few or no files.</summary>
+    internal const int MaxFolderEntries = 4096;
 
     private static readonly HashSet<string> CriticalProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -52,18 +52,13 @@ internal static class FileLockLogic
         return trimmed;
     }
 
-    /// <summary>
-    /// Compares process start times with a small tolerance. A process is only "the same" as the
-    /// one we scanned when both PID and start time agree; this guards against PID reuse.
-    /// Two unknown start times are considered equal (best effort); one unknown side is not.
-    /// </summary>
-    internal static bool SameStartTime(DateTime? left, DateTime? right, double toleranceSeconds = StartTimeToleranceSeconds)
-    {
-        if (left is null || right is null) return left is null && right is null;
-        var l = left.Value.Kind == DateTimeKind.Utc ? left.Value : left.Value.ToUniversalTime();
-        var r = right.Value.Kind == DateTimeKind.Utc ? right.Value : right.Value.ToUniversalTime();
-        return Math.Abs((l - r).TotalSeconds) <= toleranceSeconds;
-    }
+    // Restart Manager and Process.StartTime both use the Windows creation FILETIME.
+    internal static bool SameStartTime(DateTime? left, DateTime? right)
+        => left is { } l && right is { } r && l != default && r != default &&
+           l.ToUniversalTime() == r.ToUniversalTime();
+
+    internal static bool SameOwner(LockingProcessInfo left, LockingProcessInfo right)
+        => left.ProcessId == right.ProcessId && SameStartTime(left.StartTimeUtc, right.StartTimeUtc);
 
     /// <summary>Converts the two halves of a Win32 FILETIME to a UTC DateTime; null when zero/invalid.</summary>
     internal static DateTime? FileTimeToUtc(int highDateTime, int lowDateTime)
@@ -74,15 +69,26 @@ internal static class FileLockLogic
         catch (ArgumentOutOfRangeException) { return null; }
     }
 
-    internal static string BuildScopeLabel(int resourceCount, bool limited, bool isFolder)
+    internal static string BuildScopeLabel(FileLockScanResult result)
     {
-        if (resourceCount == 0)
-            return isFolder ? "The folder contains no files to check." : "No resources were checked.";
-        if (limited)
-            return $"Checked the first {resourceCount} files only (folder scan cap). Files beyond the cap were not inspected.";
-        return isFolder
-            ? $"Checked {resourceCount} file(s) in the folder."
-            : "Checked 1 file.";
+        if (!result.IsPartial && result.ResourceCount == 0)
+            return result.IsFolder ? "The folder contains no files to check." : "No resources were checked.";
+
+        var count = result.ResourceCount;
+        var scope = count == 1 ? "Checked 1 file." : $"Checked {count} files.";
+        if (!result.IsPartial) return scope;
+
+        var parts = new List<string>
+        {
+            "Partial scan.",
+            result.ResourceLimitReached ? $"Checked only the first {count} files." : scope,
+        };
+        if (result.EntryLimitReached) parts.Add($"Reached the limit of {MaxFolderEntries} folder entries.");
+        if (result.UnreadableFolders > 0) parts.Add(result.UnreadableFolders == 1
+            ? "Could not read one folder." : $"Could not read {result.UnreadableFolders} folders.");
+        if (result.SkippedLinks > 0) parts.Add(result.SkippedLinks == 1
+            ? "Skipped one folder link." : $"Skipped {result.SkippedLinks} folder links.");
+        return string.Join(" ", parts);
     }
 
     /// <summary>Stable display ordering: friendly name, then PID so duplicates (e.g. several svchost) are deterministic.</summary>
@@ -101,7 +107,7 @@ internal static class FileLockLogic
         var result = new List<LockingProcessInfo>();
         foreach (var p in processes)
         {
-            if (result.Any(existing => existing.ProcessId == p.ProcessId && SameStartTime(existing.StartTimeUtc, p.StartTimeUtc)))
+            if (result.Any(existing => SameOwner(existing, p)))
                 continue;
             result.Add(p);
         }
@@ -127,16 +133,17 @@ internal static class FileLockLogic
         return (target, ignored);
     }
 
-    internal static string BuildStopConfirmation(LockingProcessInfo process, ProcessRisk risk)
+    internal static string BuildStopConfirmation(LockingProcessInfo process, ProcessRisk risk, string path)
     {
         var who = $"{process.DisplayName} (PID {process.ProcessId})";
+        var details = $"Started {process.StartTimeLabel}\nLocking {path}";
         return risk switch
         {
             ProcessRisk.Critical =>
-                $"WARNING: {who} is a Windows system process.\n\n" +
+                $"WARNING — {who} is a Windows system process.\n{details}\n\n" +
                 "Terminating it can crash Windows, log you out, or lose unsaved work in every application. " +
                 "Only continue if you understand the consequences.\n\nStop it anyway?",
-            _ => $"Stop {who}?\n\nUnsaved work in that application will be lost.",
+            _ => $"Stop {who}?\n{details}\n\nUnsaved work in that application will be lost.",
         };
     }
 }

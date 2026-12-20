@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using PowerDesk.Modules.FileLockFinder.Models;
 using FILETIME = System.Runtime.InteropServices.ComTypes.FILETIME;
 
@@ -18,17 +19,17 @@ public sealed class RestartManagerService
     private const int CchRmSessionKey = 32; // sizeof(GUID) * 2 hex chars, plus the terminator below
     private const int MaxGetListAttempts = 5;
 
-    public FileLockScanResult FindLockingProcesses(string path)
+    public FileLockScanResult FindLockingProcesses(string path, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path)) return new FileLockScanResult();
         var fullPath = Path.GetFullPath(path.Trim());
-        var isFolder = Directory.Exists(fullPath);
-        if (!isFolder && !File.Exists(fullPath))
-            throw new FileNotFoundException("Path does not exist.", fullPath);
-
-        var resources = CollectResources(fullPath, isFolder, out var limited);
-        if (resources.Count == 0)
-            return new FileLockScanResult { ResourceLimitReached = limited, IsFolder = isFolder };
+        var isFolder = (File.GetAttributes(fullPath) & FileAttributes.Directory) != 0;
+        var (resources, scope) = isFolder
+            ? CollectFolder(fullPath, token)
+            : (new List<string> { fullPath }, new FileLockScanResult { ResourceCount = 1 });
+        token.ThrowIfCancellationRequested();
+        if (resources.Count == 0) return scope;
 
         // RmStartSession writes CCH_RM_SESSION_KEY characters plus a null terminator.
         var key = new StringBuilder(CchRmSessionKey + 1);
@@ -37,22 +38,21 @@ public sealed class RestartManagerService
 
         try
         {
+            token.ThrowIfCancellationRequested();
             result = RmRegisterResources(handle, (uint)resources.Count, resources.ToArray(), 0, null, 0, null);
             if (result != 0) throw new Win32Exception(result, "RmRegisterResources failed.");
 
-            var processInfo = GetProcessList(handle);
+            var processInfo = GetProcessList(handle, token);
             var list = new List<LockingProcessInfo>(processInfo.Length);
             var currentPid = Environment.ProcessId;
             foreach (var rm in processInfo)
-                list.Add(BuildProcessInfo(rm, currentPid));
-
-            return new FileLockScanResult
             {
-                Processes = FileLockLogic.Dedupe(list),
-                ResourceCount = resources.Count,
-                ResourceLimitReached = limited,
-                IsFolder = isFolder,
-            };
+                token.ThrowIfCancellationRequested();
+                list.Add(BuildProcessInfo(rm, currentPid));
+            }
+
+            token.ThrowIfCancellationRequested();
+            return scope with { Processes = FileLockLogic.Dedupe(list) };
         }
         finally
         {
@@ -64,8 +64,9 @@ public sealed class RestartManagerService
     /// Standard two-call pattern: ask for the size, then fetch. Because processes can start
     /// between the two calls, ERROR_MORE_DATA on the second call means "grow and retry".
     /// </summary>
-    private static RM_PROCESS_INFO[] GetProcessList(uint handle)
+    private static RM_PROCESS_INFO[] GetProcessList(uint handle, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         uint reasons = 0;
         uint count = 0;
         var result = RmGetList(handle, out var needed, ref count, null, ref reasons);
@@ -74,6 +75,7 @@ public sealed class RestartManagerService
 
         for (var attempt = 0; attempt < MaxGetListAttempts; attempt++)
         {
+            token.ThrowIfCancellationRequested();
             if (needed == 0) return [];
             count = needed;
             var buffer = new RM_PROCESS_INFO[(int)count];
@@ -90,66 +92,70 @@ public sealed class RestartManagerService
         throw new Win32Exception(ErrorMoreData, "The locking process list kept changing; try scanning again.");
     }
 
-    private static List<string> CollectResources(string fullPath, bool isFolder, out bool limited)
+    private static IEnumerable<(string Path, FileAttributes Attributes)> ReadFolder(string path)
     {
-        var resources = new List<string>(isFolder ? 64 : 1);
-        limited = false;
-        if (!isFolder)
+        var options = new EnumerationOptions
         {
-            resources.Add(fullPath);
-            return resources;
-        }
-
-        foreach (var file in EnumerateFilesSafe(fullPath))
-        {
-            if (resources.Count >= FileLockLogic.MaxRegisteredResources)
-            {
-                limited = true;
-                break;
-            }
-            resources.Add(file);
-        }
-        return resources;
+            IgnoreInaccessible = false,
+            AttributesToSkip = FileAttributes.None,
+        };
+        foreach (var item in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
+            yield return (item.FullName, item.Attributes);
     }
 
-    /// <summary>
-    /// Breadth-first file enumeration that skips inaccessible entries and never follows reparse
-    /// points (junctions/symlinks), which would otherwise loop forever on cyclic links.
-    /// </summary>
-    private static IEnumerable<string> EnumerateFilesSafe(string root)
+    internal static (List<string> Files, FileLockScanResult Scope) CollectFolder(
+        string root, CancellationToken token,
+        Func<string, IEnumerable<(string Path, FileAttributes Attributes)>>? readFolder = null)
     {
-        // Files: include everything (hidden/system/OneDrive placeholders are all legitimate lock targets).
-        var fileOptions = new EnumerationOptions
-        {
-            IgnoreInaccessible = true,
-            RecurseSubdirectories = false,
-            AttributesToSkip = FileAttributes.None,
-            ReturnSpecialDirectories = false,
-        };
-        // Directories: never descend into junctions/symlinks, which can form cycles.
-        var dirOptions = new EnumerationOptions
-        {
-            IgnoreInaccessible = true,
-            RecurseSubdirectories = false,
-            AttributesToSkip = FileAttributes.ReparsePoint,
-            ReturnSpecialDirectories = false,
-        };
-
+        readFolder ??= ReadFolder;
+        var files = new List<string>();
         var pending = new Queue<string>();
+        var entries = 0;
+        var unreadable = 0;
+        var links = 0;
         pending.Enqueue(root);
-        while (pending.Count > 0)
+        while (pending.TryDequeue(out var folder))
         {
-            var dir = pending.Dequeue();
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(dir, "*", fileOptions).ToList(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { files = []; }
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                foreach (var (path, attributes) in readFolder(folder))
+                {
+                    token.ThrowIfCancellationRequested();
+                    // Look ahead by one so a folder with exactly 512 files can still be complete.
+                    if (++entries > FileLockLogic.MaxFolderEntries) return Finish(entryLimit: true);
+                    if ((attributes & FileAttributes.Directory) != 0)
+                    {
+                        if ((attributes & FileAttributes.ReparsePoint) != 0) links++;
+                        else pending.Enqueue(path);
+                    }
+                    else
+                    {
+                        if (files.Count == FileLockLogic.MaxRegisteredResources) return Finish(fileLimit: true);
+                        files.Add(path);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // MoveNext can fail after yielding some entries. Keep them and continue with siblings.
+                unreadable++;
+            }
+        }
+        return Finish();
 
-            foreach (var file in files) yield return file;
-
-            IEnumerable<string> subdirs;
-            try { subdirs = Directory.EnumerateDirectories(dir, "*", dirOptions).ToList(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { subdirs = []; }
-            foreach (var subdir in subdirs) pending.Enqueue(subdir);
+        (List<string>, FileLockScanResult) Finish(bool fileLimit = false, bool entryLimit = false)
+        {
+            token.ThrowIfCancellationRequested();
+            return (files, new FileLockScanResult
+            {
+                IsFolder = true,
+                ResourceCount = files.Count,
+                ResourceLimitReached = fileLimit,
+                EntryLimitReached = entryLimit,
+                UnreadableFolders = unreadable,
+                SkippedLinks = links,
+            });
         }
     }
 
@@ -158,24 +164,27 @@ public sealed class RestartManagerService
         var pid = rm.Process.dwProcessId;
         var appName = rm.strAppName ?? string.Empty;
         var serviceName = rm.strServiceShortName ?? string.Empty;
-        string processName = string.Empty;
+        string processName = appName;
         string mainWindowTitle = string.Empty;
         string path = string.Empty;
-        DateTime? startTime = null;
+        DateTime? observedStartUtc = null;
         var restartManagerStartUtc = FileLockLogic.FileTimeToUtc(rm.Process.ProcessStartTime.dwHighDateTime, rm.Process.ProcessStartTime.dwLowDateTime);
 
         try
         {
             using var process = Process.GetProcessById(pid);
-            processName = process.ProcessName;
-            try { mainWindowTitle = process.MainWindowTitle ?? string.Empty; } catch { }
-            try { path = process.MainModule?.FileName ?? string.Empty; } catch { }
-            try { startTime = process.StartTime; } catch { }
+            observedStartUtc = process.StartTime.ToUniversalTime();
+            if (FileLockLogic.SameStartTime(restartManagerStartUtc, observedStartUtc))
+            {
+                processName = process.ProcessName;
+                try { mainWindowTitle = process.MainWindowTitle; } catch { }
+                try { path = process.MainModule?.FileName ?? string.Empty; } catch { }
+            }
         }
         catch
         {
             // Process already exited or access denied: fall back to what Restart Manager told us.
-            processName = appName;
+            observedStartUtc = null;
         }
 
         var risk = FileLockLogic.Classify(pid, string.IsNullOrWhiteSpace(processName) ? appName : processName,
@@ -191,8 +200,8 @@ public sealed class RestartManagerService
             ProcessPath = path,
             Restartable = rm.bRestartable,
             SessionId = rm.TSSessionId,
-            StartTime = startTime ?? restartManagerStartUtc?.ToLocalTime(),
-            StartTimeUtc = restartManagerStartUtc ?? startTime?.ToUniversalTime(),
+            StartTimeUtc = restartManagerStartUtc,
+            ObservedStartTimeUtc = observedStartUtc,
             IsCriticalSystemProcess = risk == ProcessRisk.Critical,
             IsCurrentProcess = risk == ProcessRisk.Self,
         };

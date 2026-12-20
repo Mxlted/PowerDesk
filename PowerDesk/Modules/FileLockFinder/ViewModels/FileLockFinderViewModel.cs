@@ -28,7 +28,10 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
     private readonly RecentActionsService _recent;
     private readonly PermissionService _permissions;
     private readonly IConfirmationService _confirm;
-    private readonly RestartManagerService _restartManager = new();
+    private readonly Func<string, CancellationToken, Task<FileLockScanResult>> _scan;
+    private readonly Func<int, ILockProcess> _openProcess;
+    private CancellationTokenSource? _operation;
+    private bool _refreshingAfterStop;
 
     public ObservableCollection<LockingProcessInfo> Processes { get; } = new();
 
@@ -45,9 +48,17 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand))]
     [NotifyCanExecuteChangedFor(nameof(StopProcessCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelScanCommand))]
+    [NotifyPropertyChangedFor(nameof(CanCancelScan))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isScanning;
 
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelScanCommand))]
+    [NotifyPropertyChangedFor(nameof(CanCancelScan))]
+    private bool _isStopping;
+
+    [ObservableProperty] private bool _isPartial;
     [ObservableProperty] private DateTime? _lastScan;
     [ObservableProperty] private string _scanScopeLabel = string.Empty;
     [ObservableProperty] private string _emptyStateText = "Choose a file or folder, then press Scan.";
@@ -56,6 +67,7 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
     public int ProcessCount => Processes.Count;
     public bool HasProcesses => Processes.Count > 0;
     public bool ShowEmptyState => !IsScanning && Processes.Count == 0;
+    public bool CanCancelScan => IsScanning && !IsStopping;
 
     public FileLockFinderViewModel(
         ILogger log,
@@ -63,12 +75,23 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
         RecentActionsService recent,
         PermissionService permissions,
         IConfirmationService confirm)
+        : this(log, status, recent, permissions, confirm,
+            (path, token) => Task.Run(() => new RestartManagerService().FindLockingProcesses(path, token), token),
+            pid => new LockProcess(pid))
+    {
+    }
+
+    internal FileLockFinderViewModel(ILogger log, StatusService status, RecentActionsService recent,
+        PermissionService permissions, IConfirmationService confirm,
+        Func<string, CancellationToken, Task<FileLockScanResult>> scan, Func<int, ILockProcess> openProcess)
     {
         _log = log;
         _status = status;
         _recent = recent;
         _permissions = permissions;
         _confirm = confirm;
+        _scan = scan;
+        _openProcess = openProcess;
     }
 
     public void SetTargetPathFromDrop(string path) => SetTargetPathsFromDrop([path]);
@@ -79,6 +102,7 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
     /// </summary>
     public void SetTargetPathsFromDrop(IEnumerable<string>? paths)
     {
+        if (IsStopping) return;
         var (target, ignored) = FileLockLogic.PickDropTarget(paths, p => File.Exists(p) || Directory.Exists(p));
         if (target is null)
         {
@@ -136,61 +160,157 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
 
     private bool CanScan => !IsScanning && !string.IsNullOrWhiteSpace(TargetPath);
 
-    [RelayCommand(CanExecute = nameof(CanScan))]
-    private Task ScanAsync() => RunScanAsync();
-
-    private async Task RunScanAsync()
+    partial void OnTargetPathChanged(string value)
     {
-        var path = TargetPath?.Trim() ?? string.Empty;
-        if (path.Length == 0)
-        {
-            _status.Set("Choose a file or folder first.", StatusKind.Warning);
-            return;
-        }
+        if (!_refreshingAfterStop && (IsScanning || LastScan is not null))
+            _status.Set("Target changed. Scan again to check the current path.");
+        InvalidateScan();
+        ClearResults("Choose a file or folder, then press Scan.");
+    }
 
+    internal void InvalidateScan()
+    {
+        var previous = _operation;
+        EndScan();
+        previous?.Cancel();
+    }
+
+    private void EndScan()
+    {
+        _operation = null;
+        _refreshingAfterStop = false;
+        IsStopping = false;
+        IsScanning = false;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCancelScan))]
+    private void CancelScan()
+    {
+        if (!CanCancelScan) return;
+        if (!_refreshingAfterStop) _status.Set("Scan cancelled.");
+        InvalidateScan();
+        ClearResults("Scan cancelled. Press Scan to try again.");
+    }
+
+    private void ClearResults(string message)
+    {
+        SelectedProcess = null;
+        Processes.Clear();
+        LastScan = null;
+        ScanScopeLabel = string.Empty;
+        IsPartial = false;
+        EmptyStateText = message;
+        NotifyProcessesChanged();
+    }
+
+    // A cancelled native call can still be unwinding when a new target is dropped.
+    [RelayCommand(CanExecute = nameof(CanScan), AllowConcurrentExecutions = true)]
+    private Task ScanAsync() => CanScan ? RunScanAsync() : Task.CompletedTask;
+
+    private async Task RunScanAsync(LockingProcessInfo? stop = null)
+    {
+        var path = TargetPath.Trim();
+        var previous = SelectedProcess;
+        using var operation = new CancellationTokenSource();
+        _operation = operation;
+        var token = operation.Token;
         IsScanning = true;
+        ClearResults(string.Empty);
+        ScanScopeLabel = stop is null ? "Scanning for lock owners…" : $"Checking whether {stop.DisplayName} still holds the lock…";
+        (string Message, StatusKind Kind)? outcome = null;
         try
         {
-            var result = await Task.Run(() => _restartManager.FindLockingProcesses(path));
-            var list = FileLockLogic.Sort(result.Processes);
-            UiDispatcher.Invoke(() =>
+            var result = await _scan(path, token);
+            token.ThrowIfCancellationRequested();
+            if (stop is not null)
             {
-                var previousPid = SelectedProcess?.ProcessId;
-                Processes.Clear();
-                foreach (var item in list) Processes.Add(item);
-                SelectedProcess = list.Find(p => p.ProcessId == previousPid) ?? list.FirstOrDefault();
-                LastScan = DateTime.Now;
-                ScanScopeLabel = FileLockLogic.BuildScopeLabel(result.ResourceCount, result.ResourceLimitReached, result.IsFolder);
-                EmptyStateText = "No processes are locking this path.";
-                NotifyProcessesChanged();
-            });
+                var owner = result.Processes.FirstOrDefault(p => FileLockLogic.SameOwner(p, stop));
+                if (owner is not { CanStop: true } || owner.IsCriticalSystemProcess != stop.IsCriticalSystemProcess)
+                {
+                    outcome = ("Could not verify the same lock owner. Nothing was stopped.", StatusKind.Warning);
+                }
+                else
+                {
+                    IsStopping = true;
+                    ScanScopeLabel = $"Waiting for {owner.DisplayName} to exit…";
+                    var stopped = await TryStopAsync(owner);
+                    token.ThrowIfCancellationRequested();
+                    // A later cancellation only cancels the refresh. Report the process outcome now.
+                    outcome = stopped;
+                    _status.Set(stopped.Message, stopped.Kind);
+                    _refreshingAfterStop = true;
+                    IsStopping = false;
+                    ScanScopeLabel = "Refreshing lock owners…";
+                    result = await _scan(path, token);
+                    token.ThrowIfCancellationRequested();
+                }
+            }
 
-            _recent.Add("FileLockFinder", $"Scanned {Path.GetFileName(path)}.");
-            var suffix = result.ResourceLimitReached
-                ? $" Only the first {result.ResourceCount} files were checked."
-                : string.Empty;
-            _status.Set(list.Count == 0
-                ? $"No locking processes found.{suffix}"
-                : $"Found {list.Count} locking process(es).{suffix}", StatusKind.Success);
+            ShowResults(result, previous);
+            ReportScan(path, outcome);
         }
-        catch (FileNotFoundException)
+        catch (Exception) when (token.IsCancellationRequested)
         {
-            _status.Set("That path does not exist.", StatusKind.Warning);
-        }
-        catch (Win32Exception ex)
-        {
-            _log.Error("File lock scan (Restart Manager)", ex);
-            _status.Set($"Restart Manager error: {ex.Message}", StatusKind.Error);
+            // A newer target or explicit cancellation already replaced this scan's UI.
         }
         catch (Exception ex)
         {
-            _log.Error("File lock scan", ex);
-            _status.Set("Lock scan failed. See logs.", StatusKind.Error);
+            var (message, kind) = ex switch
+            {
+                FileNotFoundException or DirectoryNotFoundException => ("That path does not exist.", StatusKind.Warning),
+                UnauthorizedAccessException => ("Access denied. Choose a path you can read.", StatusKind.Warning),
+                Win32Exception => ($"Restart Manager reported an error. {ex.Message}", StatusKind.Error),
+                _ => ("Lock scan failed. See logs.", StatusKind.Error),
+            };
+            if (kind == StatusKind.Error) _log.Error("File lock scan", ex);
+            ClearResults(message);
+            _status.Set(outcome is { } action ? $"{action.Message} {message}" : message,
+                outcome?.Kind == StatusKind.Error ? StatusKind.Error : kind);
         }
         finally
         {
-            IsScanning = false;
+            if (_operation == operation) EndScan();
         }
+    }
+
+    private void ShowResults(FileLockScanResult result, LockingProcessInfo? previous)
+    {
+        foreach (var item in FileLockLogic.Sort(result.Processes)) Processes.Add(item);
+        SelectedProcess = previous is null
+            ? Processes.FirstOrDefault()
+            : Processes.FirstOrDefault(p => FileLockLogic.SameOwner(p, previous));
+        LastScan = DateTime.Now;
+        IsPartial = result.IsPartial;
+        ScanScopeLabel = FileLockLogic.BuildScopeLabel(result);
+        EmptyStateText = result switch
+        {
+            { IsPartial: true, ResourceCount: 0 } => "The scan was incomplete. No files could be checked.",
+            { IsPartial: true } => "The scan was incomplete. No lock owners found in the files checked.",
+            _ => "No locking processes found.",
+        };
+        NotifyProcessesChanged();
+    }
+
+    private void ReportScan(string path, (string Message, StatusKind Kind)? outcome)
+    {
+        if (outcome is { } action)
+        {
+            var message = IsPartial ? $"{action.Message} The scan was incomplete." : action.Message;
+            _status.Set(message, IsPartial && action.Kind != StatusKind.Error ? StatusKind.Warning : action.Kind);
+            return;
+        }
+
+        var verb = IsPartial ? "Partially scanned" : "Scanned";
+        _recent.Add("FileLockFinder", $"{verb} {Path.GetFileName(Path.TrimEndingDirectorySeparator(path))}.");
+        if (IsPartial)
+            _status.Set("Partial scan. Some lock owners may be missing.", StatusKind.Warning);
+        else
+            _status.Set(ProcessCount switch
+            {
+                0 => EmptyStateText,
+                1 => "Found one locking process.",
+                _ => $"Found {ProcessCount} locking processes.",
+            }, StatusKind.Success);
     }
 
     private bool HasSelection => SelectedProcess is not null;
@@ -231,84 +351,55 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
         }
     }
 
-    private bool CanStop => !IsScanning && SelectedProcess is { CanStop: true };
+    private bool CanStop => CanScan && SelectedProcess is { CanStop: true } selected && Processes.Contains(selected);
 
-    [RelayCommand(CanExecute = nameof(CanStop))]
+    [RelayCommand(CanExecute = nameof(CanStop), AllowConcurrentExecutions = true)]
     private async Task StopProcessAsync()
     {
-        var selected = SelectedProcess;
-        if (selected is null)
-        {
-            _status.Set("Select a process first.", StatusKind.Warning);
-            return;
-        }
-        if (selected.IsCurrentProcess)
-        {
-            _status.Set("PowerDesk itself is holding this lock. Close the file inside PowerDesk instead.", StatusKind.Warning);
-            return;
-        }
-
+        if (!CanStop || SelectedProcess is not { } selected) return;
+        var path = TargetPath.Trim();
         var risk = selected.IsCriticalSystemProcess ? ProcessRisk.Critical : ProcessRisk.None;
         var title = risk == ProcessRisk.Critical ? "Stop a Windows system process?" : "Stop locking process";
-        if (!_confirm.Confirm(FileLockLogic.BuildStopConfirmation(selected, risk), title, destructive: true))
-            return;
+        var message = FileLockLogic.BuildStopConfirmation(selected, risk, path);
+        var confirmed = _confirm.Confirm(message, title, destructive: true);
 
-        IsScanning = true;
+        // Modal dialogs can pump dispatcher work. The selection must still be the reviewed row.
+        if (!CanStop || selected != SelectedProcess || path != TargetPath.Trim()) return;
+        if (confirmed) await RunScanAsync(selected);
+        else _status.Set("Stop cancelled.");
+    }
+
+    private async Task<(string Message, StatusKind Kind)> TryStopAsync(LockingProcessInfo owner)
+    {
         try
         {
-            var owner = await ResolveCurrentLockOwnerAsync(selected);
-            if (owner is null)
-            {
-                _status.Set("That process is no longer locking the selected path.", StatusKind.Warning);
-                await RunScanAsync();
-                return;
-            }
+            using var process = _openProcess(owner.ProcessId);
+            if (process.Id != owner.ProcessId || !FileLockLogic.SameStartTime(process.StartTimeUtc, owner.StartTimeUtc))
+                return ("The process identity could not be verified. Nothing was stopped.", StatusKind.Warning);
 
-            using var process = Process.GetProcessById(owner.ProcessId);
-            if (!MatchesStartTime(process, owner))
-            {
-                _status.Set("The process ID was reused by another process, so nothing was stopped.", StatusKind.Warning);
-                await RunScanAsync();
-                return;
-            }
-
-            process.Kill(entireProcessTree: false);
-            using var cts = new CancellationTokenSource(StopTimeout);
-            try
-            {
-                await process.WaitForExitAsync(cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                _status.Set("Stop was requested but the process has not exited yet. Rescan in a moment.", StatusKind.Warning);
-                return;
-            }
-
+            using var timeout = new CancellationTokenSource(StopTimeout);
+            await process.StopAsync(timeout.Token);
             _recent.Add("FileLockFinder", $"Stopped {owner.DisplayName} (PID {owner.ProcessId}).");
-            _status.Set($"Stopped {owner.DisplayName}.", StatusKind.Success);
-            await RunScanAsync();
+            return ($"Stopped {owner.DisplayName}.", StatusKind.Success);
+        }
+        catch (OperationCanceledException)
+        {
+            return ("Stop requested. The process exit was not confirmed.", StatusKind.Warning);
         }
         catch (ArgumentException)
         {
-            // Process.GetProcessById: the process exited between the scan and the stop.
-            _status.Set("The process already exited.", StatusKind.Info);
-            await RunScanAsync();
+            return ("The process already exited.", StatusKind.Info);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
         {
             _log.Error("Stop locking process (access denied)", ex);
-            _status.Set(IsAdmin
-                ? "Access denied. That process is protected by Windows and cannot be stopped."
-                : "Access denied. Relaunch PowerDesk as administrator to stop this process.", StatusKind.Error);
+            return (IsAdmin ? "Access denied. Windows may protect this process."
+                : "Access denied. Administrator rights may be required.", StatusKind.Error);
         }
         catch (Exception ex)
         {
             _log.Error("Stop locking process", ex);
-            _status.Set(IsAdmin ? "Could not stop the process." : "Could not stop the process. Administrator may be required.", StatusKind.Error);
-        }
-        finally
-        {
-            IsScanning = false;
+            return ("Could not confirm that the process stopped. Check the refreshed results.", StatusKind.Error);
         }
     }
 
@@ -321,29 +412,5 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
         OnPropertyChanged(nameof(HasProcesses));
         OnPropertyChanged(nameof(ShowEmptyState));
         StopProcessCommand.NotifyCanExecuteChanged();
-    }
-
-    /// <summary>Rescans so we only stop a process that is still holding the lock right now (guards PID reuse).</summary>
-    private async Task<LockingProcessInfo?> ResolveCurrentLockOwnerAsync(LockingProcessInfo selected)
-    {
-        var path = TargetPath?.Trim();
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var result = await Task.Run(() => _restartManager.FindLockingProcesses(path));
-        return result.Processes.FirstOrDefault(p =>
-            p.ProcessId == selected.ProcessId &&
-            FileLockLogic.SameStartTime(p.StartTimeUtc, selected.StartTimeUtc));
-    }
-
-    private static bool MatchesStartTime(Process process, LockingProcessInfo expected)
-    {
-        if (expected.StartTimeUtc is null) return true;
-        try
-        {
-            return FileLockLogic.SameStartTime(process.StartTime.ToUniversalTime(), expected.StartTimeUtc);
-        }
-        catch
-        {
-            return false;
-        }
     }
 }
