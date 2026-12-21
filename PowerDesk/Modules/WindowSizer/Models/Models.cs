@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text.Json.Serialization;
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -11,7 +12,7 @@ namespace PowerDesk.Modules.WindowSizer.Models;
 public sealed partial class WindowInfo : ObservableObject
 {
     public IntPtr Handle { get; init; }
-    [ObservableProperty] private string _title = string.Empty;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayTitle))] private string _title = string.Empty;
     public string ProcessName { get; init; } = string.Empty;
     public string ExePath { get; init; } = string.Empty;
     public int ProcessId { get; init; }
@@ -34,6 +35,18 @@ public sealed partial class WindowInfo : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateLabel))] private bool _isMaximized;
     [ObservableProperty] private string _monitor = string.Empty;
     [ObservableProperty] private BitmapSource? _icon;
+
+    public string DisplayTitle
+    {
+        get
+        {
+            if (!Path.IsPathFullyQualified(Title)) return Title;
+
+            // Put the current folder first so a narrow column trims its parent first.
+            var parts = Title.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length < 2 ? Title : $"{parts[^1]} ‹ {parts[^2]}";
+        }
+    }
 
     public string Geometry => $"{Width} × {Height} @ {X},{Y}";
 

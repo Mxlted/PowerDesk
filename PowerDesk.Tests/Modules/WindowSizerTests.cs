@@ -126,6 +126,30 @@ public sealed class WindowSizerTests
     // ---------- filtering helpers ----------
 
     [Theory]
+    [InlineData(@"C:\Users\Example\Desktop\Code\PowerDesk\build", "build ‹ PowerDesk")]
+    [InlineData(@"\\server\share\My Projects\Output\", "Output ‹ My Projects")]
+    [InlineData("D:/Code/App/bin/", "bin ‹ App")]
+    [InlineData(@"C:\Tools", "Tools ‹ C:")]
+    [InlineData(@"C:\", @"C:\")]
+    [InlineData("Mxlted/PowerDesk - Browser", "Mxlted/PowerDesk - Browser")]
+    [InlineData(@"Editor - C:\Code\PowerDesk\build", @"Editor - C:\Code\PowerDesk\build")]
+    [InlineData("", "")]
+    public void DisplayTitle_ShowsTheLastTwoPathPartsWithoutChangingTheTitle(string title, string expected)
+    {
+        var window = new WindowInfo { Title = title };
+        Assert.Equal(expected, window.DisplayTitle);
+        Assert.Equal(title, window.Title);
+    }
+
+    [Fact]
+    public void DisplayTitle_NotifiesTheGridWhenAFolderChanges()
+    {
+        var window = new WindowInfo { Title = @"D:\Code\PowerDesk\build" };
+        Assert.PropertyChanged(window, nameof(WindowInfo.DisplayTitle), () => window.Title = @"D:\Code\PowerDesk\out");
+        Assert.Equal("out ‹ PowerDesk", window.DisplayTitle);
+    }
+
+    [Theory]
     [InlineData(@"\\.\DISPLAY1", "Display 1")]
     [InlineData(@"\\.\DISPLAY12", "Display 12")]
     [InlineData("", "")]

@@ -145,7 +145,8 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*" MinWidth="130" MaxWidth="288">
+                            <DataGridTextColumn Header="Title" Binding="{Binding DisplayTitle}" ClipboardContentBinding="{Binding Title}"
+                                                Width="*" MinWidth="130" MaxWidth="288">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
