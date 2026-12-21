@@ -41,6 +41,10 @@ public sealed class ColorPickerTests
     [InlineData("#3b82f")]
     [InlineData("#3b82f6a")]
     [InlineData("#gggggg")]
+    [InlineData("##abc")]
+    [InlineData("0x#abc")]
+    [InlineData("#123z")]
+    [InlineData("123456!0")]
     [InlineData("#3b82f6aa0")]
     [InlineData("rgb(1,2,3)")]
     [InlineData("# 3b82f6")]
@@ -88,6 +92,44 @@ public sealed class ColorPickerTests
         Assert.Equal("hsl(0, 0%, 75%)", ColorLogic.FormatHsl(191, 191, 191));
     }
 
+    [Theory]
+    [InlineData("hsl(0, 100%, 50%)", "#ff0000")]
+    [InlineData(" HSL(360,100%,50%) ", "#ff0000")]
+    [InlineData("hsl(90, 100%, 50%)", "#80ff00")]
+    [InlineData("hsl(120, 100%, 25%)", "#008000")]
+    [InlineData("hsl(210, 100%, 50%)", "#0080ff")]
+    [InlineData("hsl(240, 100%, 50%)", "#0000ff")]
+    [InlineData("hsl(300, 100%, 50%)", "#ff00ff")]
+    [InlineData("hsl(217.22, 91.22%, 59.8%)", "#3b82f6")]
+    [InlineData("hsl(10, 0%, 50%)", "#808080")]
+    [InlineData("hsl(99, 10%, 100%)", "#ffffff")]
+    public void HslInput_ConvertsToExpectedRgb(string hsl, string hex)
+    {
+        Assert.True(ColorLogic.TryParseHsl(hsl, out var r, out var g, out var b));
+        Assert.Equal(hex, ColorLogic.FormatHex(r, g, b));
+    }
+
+    [Theory]
+    [InlineData("#123456")]
+    [InlineData("#03e4ea")]
+    [InlineData("#3b82f6")]
+    [InlineData("#ff0001")]
+    [InlineData("#010101")]
+    public void DisplayedValues_CanBePastedBackWithoutChangingTheColor(string hex)
+    {
+        var vm = CreateVm();
+        vm.Hex = hex;
+        var rgb = vm.Rgb;
+        var hsl = vm.Hsl;
+        vm.Hex = "#000";
+        vm.Rgb = rgb;
+        Assert.Equal(hex, vm.Hex);
+        vm.Hex = "#fff";
+        vm.Hsl = hsl;
+        Assert.Equal(hex, vm.Hex);
+        Assert.Equal(rgb, vm.Rgb);
+    }
+
     // ---------- COLORREF ----------
 
     [Fact]
@@ -125,6 +167,120 @@ public sealed class ColorPickerTests
     // ---------- view model (headless) ----------
 
     private static ColorPickerViewModel CreateVm() => new(new NullLogger(), new StatusService());
+
+    [Theory]
+    [InlineData("hex", "#abcg", "hex digits")]
+    [InlineData("red", "256", "Red")]
+    [InlineData("green", "-1", "Green")]
+    [InlineData("blue", "", "Blue")]
+    [InlineData("blue", "2.5", "Blue")]
+    [InlineData("rgb", "rgb(1, 2)", "rgb(")]
+    [InlineData("rgb", "rgb(1, 2, 256)", "rgb(")]
+    [InlineData("rgb", "rgb(1, 2, 3, 4)", "rgb(")]
+    [InlineData("hsl", "hsl(360.1, 50%, 50%)", "hsl(")]
+    [InlineData("hsl", "hsl(210, 65%, 101%)", "hsl(")]
+    [InlineData("hsl", "hsl(210, 65, 50)", "hsl(")]
+    [InlineData("hsl", "hsl(NaN, 12%, 12%)", "hsl(")]
+    [InlineData("hsl", "hsl(40, -1%, 12%)", "hsl(")]
+    public void IncompleteEdits_DisableCopyAndKeepLastColorUntilCorrected(string field, string input, string message)
+    {
+        var vm = CreateVm();
+        var swatch = vm.SwatchBrush;
+        var copyChanges = 0;
+        vm.CopyHexCommand.CanExecuteChanged += (_, _) => copyChanges++;
+        switch (field)
+        {
+            case "hex": vm.Hex = input; break;
+            case "red": vm.RedText = input; break;
+            case "green": vm.GreenText = input; break;
+            case "blue": vm.BlueText = input; break;
+            case "rgb": vm.Rgb = input; break;
+            case "hsl": vm.Hsl = input; break;
+        }
+        Assert.Contains(message, vm.InputError);
+        Assert.False(vm.CopyHexCommand.CanExecute(null));
+        Assert.False(vm.CopyRgbCommand.CanExecute(null));
+        Assert.False(vm.CopyHslCommand.CanExecute(null));
+        vm.CommitHexCommand.Execute(null);
+        Assert.Empty(vm.History);
+        Assert.Same(swatch, vm.SwatchBrush);
+        Assert.Equal("#3b82f6", vm.CanonicalHex);
+
+        vm.Rgb = " RGB(1,2, 3) ";
+        Assert.Equal("#010203", vm.Hex);
+        Assert.Equal(("1", "2", "3"), (vm.RedText, vm.GreenText, vm.BlueText));
+        Assert.Equal(" RGB(1,2, 3) ", vm.Rgb);
+        Assert.Empty(vm.InputError);
+        Assert.True(vm.IsHexValid);
+        Assert.True(vm.CopyHexCommand.CanExecute(null));
+        Assert.True(vm.CopyRgbCommand.CanExecute(null));
+        Assert.True(vm.CopyHslCommand.CanExecute(null));
+        Assert.Equal(2, copyChanges);
+        vm.CommitHexCommand.Execute(null);
+        Assert.Equal("rgb(1, 2, 3)", vm.Rgb);
+        Assert.Equal("#010203", Assert.Single(vm.History).Hex);
+    }
+
+    [Fact]
+    public void ChannelEdits_KeepEveryDraftUntilTheWholeTripletIsValid()
+    {
+        var vm = CreateVm();
+        vm.RedText = "";
+        vm.GreenText = "x";
+        vm.BlueText = "00";
+        Assert.Equal("#3b82f6", vm.Hex);
+        Assert.Contains("Red", vm.InputError);
+        vm.RedText = "255";
+        Assert.Contains("Green", vm.InputError);
+        vm.GreenText = "0";
+        Assert.Equal("00", vm.BlueText);
+        Assert.Equal(("#ff0000", "rgb(255, 0, 0)", "hsl(0, 100%, 50%)"), (vm.Hex, vm.Rgb, vm.Hsl));
+        vm.CommitHexCommand.Execute(null);
+        Assert.Equal("0", vm.BlueText);
+        Assert.Equal(vm.Hex, Assert.Single(vm.History).Hex);
+    }
+
+    [Fact]
+    public void CorrectedEntry_ClearsCommitWarningAndRecordsTheColorOnce()
+    {
+        var status = new StatusService();
+        var vm = new ColorPickerViewModel(new NullLogger(), status);
+        Assert.False(vm.HasPendingEdit);
+        vm.Hsl = "hsl(";
+        vm.CommitHexCommand.Execute(null);
+        Assert.Equal(StatusKind.Warning, status.Kind);
+        Assert.Equal(vm.InputError, status.Message);
+        vm.Hsl = "hsl(30,100%,50%)";
+        Assert.True(vm.HasPendingEdit);
+        vm.CommitHexCommand.Execute(null);
+        Assert.False(vm.HasPendingEdit);
+        Assert.Equal("hsl(30, 100%, 50%)", vm.Hsl);
+        Assert.Equal("#ff8000", Assert.Single(vm.History).Hex);
+        Assert.NotEqual(StatusKind.Warning, status.Kind);
+    }
+
+    [Fact]
+    public void HslRoundTrips_UseDecimalPointsEvenInCommaLocales()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+            Assert.Equal("hsl(217.22, 91.22%, 59.8%)", ColorLogic.FormatHsl(59, 130, 246));
+            for (var r = 0; r < 256; r += 17)
+            for (var g = 0; g < 256; g += 17)
+            for (var b = 0; b < 256; b += 17)
+            {
+                var text = ColorLogic.FormatHsl(r, g, b);
+                Assert.True(ColorLogic.TryParseHsl(text, out var red, out var green, out var blue));
+                Assert.Equal((r, g, b), (red, green, blue));
+            }
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
 
     [Fact]
     public void TypingHex_UpdatesChannelsWithoutRewritingText()

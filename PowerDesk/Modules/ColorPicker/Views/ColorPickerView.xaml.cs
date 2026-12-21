@@ -8,11 +8,14 @@ using Grid = System.Windows.Controls.Grid;
 using Key = System.Windows.Input.Key;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MediaColor = System.Windows.Media.Color;
+using PhysicalPixelScope = PowerDesk.Modules.WindowSizer.Services.NativeMethods.PhysicalPixelScope;
 using RoutedEventArgs = System.Windows.RoutedEventArgs;
+using ScreenPickSession = PowerDesk.Modules.ColorPicker.ViewModels.ColorPickerViewModel.ScreenPickSession;
 using SolidColorBrush = System.Windows.Media.SolidColorBrush;
 using TextBox = System.Windows.Controls.TextBox;
 using UserControl = System.Windows.Controls.UserControl;
 using Window = System.Windows.Window;
+using WindowState = System.Windows.WindowState;
 
 namespace PowerDesk.Modules.ColorPicker.Views;
 
@@ -27,22 +30,23 @@ public partial class ColorPickerView : UserControl
     private const uint SwpNoActivate = 0x0010;
 
     private readonly ColorPickerViewModel _vm;
-    private Window? _pickerWindow;
+    private ScreenPickSession? _pick;
 
     public ColorPickerView(ColorPickerViewModel vm)
     {
         InitializeComponent();
         _vm = vm;
         DataContext = vm;
+        Unloaded += (_, _) => _pick?.Cancel();
     }
 
-    private void HexBox_LostFocus(object sender, RoutedEventArgs e)
+    private void ColorInput_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (_vm.IsHexValid && _vm.CommitHexCommand.CanExecute(null))
+        if (_vm.HasPendingEdit && _vm.CanCopy)
             _vm.CommitHexCommand.Execute(null);
     }
 
-    private void HexBox_KeyDown(object sender, KeyEventArgs e)
+    private void ColorInput_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || sender is not TextBox box) return;
         // Push the pending text through the binding before committing.
@@ -53,9 +57,9 @@ public partial class ColorPickerView : UserControl
 
     private void PickScreen_Click(object sender, RoutedEventArgs e)
     {
-        if (_pickerWindow is not null)
+        if (_pick is not null)
         {
-            _pickerWindow.Close();
+            _pick.Cancel();
             return;
         }
 
@@ -65,6 +69,7 @@ public partial class ColorPickerView : UserControl
         }
         catch (Exception ex)
         {
+            _pick?.Cancel();
             App.Instance.Logger.Error("ColorPicker pick mode", ex);
             App.Instance.Status.Set("Could not start pick mode.", StatusKind.Warning);
         }
@@ -72,69 +77,43 @@ public partial class ColorPickerView : UserControl
 
     private void StartPick()
     {
-        var owner = Window.GetWindow(this);
+        if (Window.GetWindow(this) is not { } owner) return;
         var minimizeOwner = ConfirmPickMode(owner);
-        if (minimizeOwner is null) return;
+        if (minimizeOwner is null || !IsLoaded || !owner.IsVisible) return;
 
-        var restoreOwner = minimizeOwner.Value && owner?.IsVisible == true;
-        var previousState = owner?.WindowState;
+        var previousState = owner.WindowState;
+        var showInTaskbar = owner.ShowInTaskbar;
+        var restoreOwner = minimizeOwner.Value && previousState != WindowState.Minimized;
+        var restoreFocus = true;
+        var overlay = CreateOverlay();
+        var closed = false;
 
-        var transparent = new SolidColorBrush(MediaColor.FromArgb(1, 0, 0, 0));
-        transparent.Freeze();
-
-        var overlay = new Window
+        void OwnerClosed(object? sender, EventArgs e)
         {
-            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
-            WindowStyle = System.Windows.WindowStyle.None,
-            ResizeMode = System.Windows.ResizeMode.NoResize,
-            AllowsTransparency = true,
-            Background = transparent,
-            ShowInTaskbar = false,
-            ShowActivated = true,
-            Topmost = true,
-            Cursor = Cursors.Cross,
-            Left = System.Windows.SystemParameters.VirtualScreenLeft,
-            Top = System.Windows.SystemParameters.VirtualScreenTop,
-            Width = Math.Max(1, System.Windows.SystemParameters.VirtualScreenWidth),
-            Height = Math.Max(1, System.Windows.SystemParameters.VirtualScreenHeight),
-            Focusable = true,
-            Content = new Grid { Background = transparent },
-        };
+            restoreOwner = false;
+            _pick?.Cancel();
+        }
 
-        // Size the native window to the whole virtual screen in physical pixels. WPF's DIP-based
-        // Left/Width would be scaled by the DPI of whichever monitor the window lands on, leaving
-        // parts of a mixed-DPI desktop uncovered.
-        overlay.SourceInitialized += (_, _) =>
+        void Finish()
         {
+            _pick = null;
+            owner.Closed -= OwnerClosed;
             try
             {
-                var handle = new WindowInteropHelper(overlay).Handle;
-                if (handle == IntPtr.Zero) return;
-                HwndSource.FromHwnd(handle)?.AddHook(SuppressDpiChange);
-                CoverVirtualScreen(handle);
+                if (!closed) overlay.Close();
             }
             catch (Exception ex)
             {
-                App.Instance.Logger.Error("ColorPicker overlay sizing", ex);
+                App.Instance.Logger.Error("ColorPicker overlay close", ex);
             }
-        };
 
-        var restoredOwner = false;
-        void RestoreOwner()
-        {
-            if (!restoreOwner || restoredOwner || owner is null) return;
-            restoredOwner = true;
+            if (!restoreOwner || owner.Dispatcher.HasShutdownStarted || owner.WindowState != WindowState.Minimized) return;
             try
             {
-                if (owner == App.Instance.Shell)
-                    App.Instance.ShowShell();
-                else
-                    owner.Show();
-
-                owner.WindowState = previousState is null or System.Windows.WindowState.Minimized
-                    ? System.Windows.WindowState.Normal
-                    : previousState.Value;
-                owner.Activate();
+                // The shell removes its taskbar button on minimize-to-tray. A background
+                // restore can skip StateChanged, so put the button back before showing it.
+                owner.ShowInTaskbar = showInTaskbar;
+                RestoreOwner(owner, previousState, restoreFocus);
             }
             catch (Exception ex)
             {
@@ -142,77 +121,112 @@ public partial class ColorPickerView : UserControl
             }
         }
 
-        var finished = false;
-        void Finish()
+        Task ClearOverlay()
         {
-            if (finished) return;
-            finished = true;
-            try
-            {
-                if (overlay.IsVisible) overlay.Hide();
-                overlay.Close();
-            }
-            catch (Exception ex)
-            {
-                App.Instance.Logger.Error("ColorPicker overlay close", ex);
-            }
-            RestoreOwner();
+            overlay.Hide();
+            // Let the compositor remove the overlay before reading the pixel underneath.
+            return Task.Delay(75);
         }
 
-        async void CompletePick()
-        {
-            if (finished) return;
-            try
-            {
-                overlay.Hide();
-                // Give the compositor a frame to remove the overlay before reading the pixel underneath.
-                await System.Threading.Tasks.Task.Delay(75);
-                // GetCursorPos returns physical pixels for the whole virtual screen, so no DPI conversion is needed.
-                _vm.SampleAtCursor(announce: true);
-            }
-            catch (Exception ex)
-            {
-                App.Instance.Logger.Error("ColorPicker sample", ex);
-                App.Instance.Status.Set("Screen pixel sample failed.", StatusKind.Warning);
-            }
-            finally
-            {
-                Finish();
-            }
-        }
-
-        overlay.PreviewMouseLeftButtonDown += (_, args) => { args.Handled = true; CompletePick(); };
-        overlay.PreviewMouseRightButtonDown += (_, args) => { args.Handled = true; Finish(); };
+        var session = new ScreenPickSession(_vm, ClearOverlay, Finish);
+        overlay.PreviewMouseLeftButtonDown += async (_, args) => { args.Handled = true; await session.PickAsync(); };
+        overlay.PreviewMouseRightButtonDown += (_, args) => { args.Handled = true; session.Cancel(); };
         overlay.PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape) return;
             args.Handled = true;
-            Finish();
+            session.Cancel();
+        };
+        overlay.Deactivated += (_, _) =>
+        {
+            if (session.IsSampling || closed || _pick != session) return;
+            restoreFocus = false;
+            // Closing inside WM_ACTIVATE can interrupt activation of the next window.
+            Dispatcher.InvokeAsync(session.Cancel);
         };
         overlay.Closed += (_, _) =>
         {
-            _pickerWindow = null;
-            finished = true;
-            RestoreOwner();
+            closed = true;
+            session.Cancel();
         };
 
-        _pickerWindow = overlay;
-        App.Instance.Status.Set("Pick mode: left-click samples a pixel, right-click or Esc cancels.", StatusKind.Info);
-        if (restoreOwner && owner is not null)
-            owner.WindowState = System.Windows.WindowState.Minimized;
+        _pick = session;
+        owner.Closed += OwnerClosed;
+        App.Instance.Status.Set("Left-click to sample a pixel. Right-click or press Esc to cancel.");
+        if (restoreOwner) owner.WindowState = WindowState.Minimized;
+
+        // Create and size the overlay in the same physical coordinate space as the click and pixel read.
+        using var dpi = PhysicalPixelScope.Enter();
+        var handle = new WindowInteropHelper(overlay).EnsureHandle();
+        HwndSource.FromHwnd(handle)?.AddHook(SuppressDpiChange);
+        if (!CoverVirtualScreen(handle))
+            throw new InvalidOperationException("Could not cover the virtual desktop.");
         overlay.Show();
-        overlay.Activate();
+        if (_pick != session) return;
+        if (!overlay.IsActive && !overlay.Activate())
+            throw new InvalidOperationException("Could not activate the screen picker.");
         overlay.Focus();
     }
 
-    private static void CoverVirtualScreen(IntPtr handle)
+    private static void RestoreOwner(Window owner, WindowState previousState, bool restoreFocus)
     {
+        if (restoreFocus)
+        {
+            owner.WindowState = previousState;
+            if (!owner.IsVisible) owner.Show();
+            owner.Activate();
+            return;
+        }
+
+        // Maximizing activates a WPF window. On a switch to another app, show the shell
+        // in the background and finish maximizing only when the user returns to it.
+        var activate = owner.ShowActivated;
+        try
+        {
+            owner.ShowActivated = false;
+            if (previousState == WindowState.Maximized && owner.IsVisible) owner.Hide();
+            owner.WindowState = WindowState.Normal;
+            if (!owner.IsVisible) owner.Show();
+            if (previousState == WindowState.Maximized) owner.Activated += RestoreMaximized;
+        }
+        finally { owner.ShowActivated = activate; }
+    }
+
+    private static void RestoreMaximized(object? sender, EventArgs args)
+    {
+        if (sender is not Window owner) return;
+        owner.Activated -= RestoreMaximized;
+        if (owner.WindowState == WindowState.Normal) owner.WindowState = WindowState.Maximized;
+    }
+
+    private static Window CreateOverlay()
+    {
+        var transparent = new SolidColorBrush(MediaColor.FromArgb(1, 0, 0, 0));
+        transparent.Freeze();
+        return new Window
+        {
+            Title = "Pick a screen pixel",
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            WindowStyle = System.Windows.WindowStyle.None,
+            ResizeMode = System.Windows.ResizeMode.NoResize,
+            AllowsTransparency = true,
+            Background = transparent,
+            ShowInTaskbar = false,
+            Topmost = true,
+            Cursor = Cursors.Cross,
+            Focusable = true,
+            Content = new Grid { Background = transparent },
+        };
+    }
+
+    private static bool CoverVirtualScreen(IntPtr handle)
+    {
+        using var dpi = PhysicalPixelScope.Enter();
         var x = GetSystemMetrics(SmXVirtualScreen);
         var y = GetSystemMetrics(SmYVirtualScreen);
         var w = GetSystemMetrics(SmCxVirtualScreen);
         var h = GetSystemMetrics(SmCyVirtualScreen);
-        if (w <= 0 || h <= 0) return;
-        SetWindowPos(handle, IntPtr.Zero, x, y, w, h, SwpNoZOrder | SwpNoActivate);
+        return w > 0 && h > 0 && SetWindowPos(handle, IntPtr.Zero, x, y, w, h, SwpNoZOrder | SwpNoActivate);
     }
 
     /// <summary>
@@ -229,15 +243,9 @@ public partial class ColorPickerView : UserControl
         return IntPtr.Zero;
     }
 
-    private static bool? ConfirmPickMode(Window? owner)
+    private static bool? ConfirmPickMode(Window owner)
     {
-        var dialog = new ColorPickModeDialog
-        {
-            Owner = owner is { IsVisible: true } ? owner : null,
-        };
-        if (dialog.Owner is null)
-            dialog.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen;
-
+        var dialog = new ColorPickModeDialog { Owner = owner };
         return dialog.ShowDialog() == true ? dialog.MinimizePowerDesk : null;
     }
 

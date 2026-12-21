@@ -1,7 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
-using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PowerDesk.Core.Logging;
@@ -25,22 +25,37 @@ public sealed class ColorHistoryEntry
 
 public sealed partial class ColorPickerViewModel : ObservableObject
 {
+    private enum Input { None, Hex, Channels, Rgb, Hsl }
+
     private readonly ILogger _log;
     private readonly StatusService _status;
+    private readonly IScreenPixelReader _screen;
     private bool _updating;
+    private ScreenPickSession? _pendingSample;
 
-    [ObservableProperty] private string _hex = "#3b82f6";
+    [ObservableProperty] private string _hex = string.Empty;
     [ObservableProperty] private int _red = 59;
     [ObservableProperty] private int _green = 130;
     [ObservableProperty] private int _blue = 246;
-    [ObservableProperty] private string _rgb = "rgb(59, 130, 246)";
-    [ObservableProperty] private string _hsl = "hsl(217, 91%, 60%)";
+    [ObservableProperty] private string _redText = string.Empty;
+    [ObservableProperty] private string _greenText = string.Empty;
+    [ObservableProperty] private string _blueText = string.Empty;
+    [ObservableProperty] private string _rgb = string.Empty;
+    [ObservableProperty] private string _hsl = string.Empty;
     [ObservableProperty] private SolidColorBrush _swatchBrush = new(MediaColor.FromRgb(59, 130, 246));
 
     /// <summary>False while the HEX box contains text that is not a complete, valid color.</summary>
     [ObservableProperty] private bool _isHexValid = true;
 
-    /// <summary>Most recent first; populated by screen samples, dialog picks, and committed hex entries.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCopy))]
+    [NotifyCanExecuteChangedFor(nameof(CopyHexCommand), nameof(CopyRgbCommand), nameof(CopyHslCommand))]
+    private string _inputError = string.Empty;
+
+    public bool CanCopy => InputError.Length == 0;
+    internal bool HasPendingEdit { get; private set; }
+
+    /// <summary>Most recent first; populated by screen samples, dialog picks, and committed edits.</summary>
     public ObservableCollection<ColorHistoryEntry> History { get; } = new();
 
     public bool HasHistory => History.Count > 0;
@@ -49,60 +64,107 @@ public sealed partial class ColorPickerViewModel : ObservableObject
     public string CanonicalHex => ColorLogic.FormatHex(Red, Green, Blue);
 
     public ColorPickerViewModel(ILogger log, StatusService status)
+        : this(log, status, new ScreenPixelReader()) { }
+
+    internal ColorPickerViewModel(ILogger log, StatusService status, IScreenPixelReader screen)
     {
         _log = log;
         _status = status;
-        SetColor(Red, Green, Blue, rewriteHex: true);
+        _screen = screen;
+        SetColor(Red, Green, Blue);
+    }
+
+    private bool BeginEdit()
+    {
+        if (_updating) return false;
+        _pendingSample?.Cancel();
+        HasPendingEdit = true;
+        return true;
     }
 
     partial void OnHexChanged(string value)
     {
-        if (_updating) return;
+        if (!BeginEdit()) return;
         if (ColorLogic.TryParseHex(value, out var r, out var g, out var b))
         {
-            // Keep the user's text as typed (rewriting it mid-keystroke made 6-digit entry impossible).
-            SetColor(r, g, b, rewriteHex: false);
-            IsHexValid = true;
+            SetColor(r, g, b, Input.Hex);
         }
         else
         {
             IsHexValid = false;
+            InputError = "Enter 3, 4, 6 or 8 hex digits. Alpha is ignored.";
         }
+    }
+
+    partial void OnRgbChanged(string value)
+    {
+        if (!BeginEdit()) return;
+        if (ColorLogic.TryParseRgb(value, out var r, out var g, out var b))
+            SetColor(r, g, b, Input.Rgb);
+        else
+            InputError = "Use rgb(18, 52, 86) with whole numbers from 0 to 255.";
+    }
+
+    partial void OnHslChanged(string value)
+    {
+        if (!BeginEdit()) return;
+        if (ColorLogic.TryParseHsl(value, out var r, out var g, out var b))
+            SetColor(r, g, b, Input.Hsl);
+        else
+            InputError = "Use hsl(210, 65%, 20%) with hue from 0 to 360 and percentages from 0 to 100.";
+    }
+
+    partial void OnRedTextChanged(string value) => ReadChannels();
+    partial void OnGreenTextChanged(string value) => ReadChannels();
+    partial void OnBlueTextChanged(string value) => ReadChannels();
+
+    private void ReadChannels()
+    {
+        if (!BeginEdit()) return;
+        if (!ColorLogic.TryChannel(RedText, out var r))
+            InputError = "Red must be a whole number from 0 to 255.";
+        else if (!ColorLogic.TryChannel(GreenText, out var g))
+            InputError = "Green must be a whole number from 0 to 255.";
+        else if (!ColorLogic.TryChannel(BlueText, out var b))
+            InputError = "Blue must be a whole number from 0 to 255.";
+        else
+            SetColor(r, g, b, Input.Channels);
     }
 
     partial void OnRedChanged(int value)
     {
-        if (!_updating) SetColor(value, Green, Blue, rewriteHex: true);
+        if (!_updating) SetColor(value, Green, Blue);
     }
 
     partial void OnGreenChanged(int value)
     {
-        if (!_updating) SetColor(Red, value, Blue, rewriteHex: true);
+        if (!_updating) SetColor(Red, value, Blue);
     }
 
     partial void OnBlueChanged(int value)
     {
-        if (!_updating) SetColor(Red, Green, value, rewriteHex: true);
+        if (!_updating) SetColor(Red, Green, value);
     }
 
-    /// <summary>Normalizes the HEX box to #rrggbb (Enter / focus loss) and records the color in history.</summary>
+    /// <summary>Normalize the edited values on Enter or focus loss and remember the exact RGB color.</summary>
     [RelayCommand]
     private void CommitHex()
     {
-        if (!ColorLogic.TryParseHex(Hex, out var r, out var g, out var b))
+        if (!CanCopy)
         {
-            _status.Set("Enter a color as #RGB, #RRGGBB, or #RRGGBBAA.", StatusKind.Warning);
+            _status.Set(InputError, StatusKind.Warning);
             return;
         }
 
-        SetColor(r, g, b, rewriteHex: true);
-        IsHexValid = true;
+        SetColor(Red, Green, Blue);
         AddToHistory();
+        _status.Set($"Color set to {CanonicalHex}.");
     }
 
     [RelayCommand]
     private void OpenColorDialog()
     {
+        _pendingSample?.Cancel();
         try
         {
             using var dialog = new ColorDialog
@@ -116,7 +178,7 @@ public sealed partial class ColorPickerViewModel : ObservableObject
             var result = owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
             if (result == DialogResult.OK)
             {
-                SetColor(dialog.Color.R, dialog.Color.G, dialog.Color.B, rewriteHex: true);
+                SetColor(dialog.Color.R, dialog.Color.G, dialog.Color.B);
                 AddToHistory();
                 _status.Set($"Color set to {CanonicalHex}.", StatusKind.Success);
             }
@@ -134,9 +196,10 @@ public sealed partial class ColorPickerViewModel : ObservableObject
     /// <summary>Samples the pixel under the mouse cursor using physical screen coordinates.</summary>
     public bool SampleAtCursor(bool announce = true)
     {
+        _pendingSample?.Cancel();
         try
         {
-            if (!GetCursorPos(out var point))
+            if (_screen.CursorPosition() is not { } point)
             {
                 if (announce) _status.Set("Could not read cursor position.", StatusKind.Warning);
                 return false;
@@ -154,28 +217,20 @@ public sealed partial class ColorPickerViewModel : ObservableObject
 
     /// <summary>
     /// Samples a pixel from the whole virtual screen (negative coordinates for monitors left of or
-    /// above the primary are valid). Coordinates are physical pixels, as returned by GetCursorPos.
+    /// above the primary are valid). Coordinates are physical pixels.
     /// </summary>
     public bool SampleScreenPixelAt(int x, int y, bool announce = true)
     {
-        var dc = IntPtr.Zero;
         try
         {
-            dc = GetDC(IntPtr.Zero);
-            if (dc == IntPtr.Zero)
-            {
-                if (announce) _status.Set("Could not sample the screen.", StatusKind.Warning);
-                return false;
-            }
-
-            var colorRef = GetPixel(dc, x, y);
+            var colorRef = _screen.ReadColorRef(x, y);
             if (!ColorLogic.TryDecodeColorRef(colorRef, out var r, out var g, out var b))
             {
-                if (announce) _status.Set($"No pixel at {x},{y} (outside every display).", StatusKind.Warning);
+                if (announce) _status.Set($"Could not read the pixel at {x},{y}.", StatusKind.Warning);
                 return false;
             }
 
-            SetColor(r, g, b, rewriteHex: true);
+            SetColor(r, g, b);
             AddToHistory();
             if (announce) _status.Set($"Sampled {CanonicalHex} at {x},{y}.", StatusKind.Success);
             return true;
@@ -186,21 +241,17 @@ public sealed partial class ColorPickerViewModel : ObservableObject
             if (announce) _status.Set("Screen pixel sample failed.", StatusKind.Warning);
             return false;
         }
-        finally
-        {
-            if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc);
-        }
     }
 
-    [RelayCommand] private void CopyHex() => Copy(CanonicalHex, "HEX copied.");
-    [RelayCommand] private void CopyRgb() => Copy(Rgb, "RGB copied.");
-    [RelayCommand] private void CopyHsl() => Copy(Hsl, "HSL copied.");
+    [RelayCommand(CanExecute = nameof(CanCopy))] private void CopyHex() => Copy(CanonicalHex, "HEX copied.");
+    [RelayCommand(CanExecute = nameof(CanCopy))] private void CopyRgb() => Copy(Rgb, "RGB copied.");
+    [RelayCommand(CanExecute = nameof(CanCopy))] private void CopyHsl() => Copy(Hsl, "HSL copied.");
 
     [RelayCommand]
     private void SelectHistory(ColorHistoryEntry? entry)
     {
         if (entry is null || !ColorLogic.TryParseHex(entry.Hex, out var r, out var g, out var b)) return;
-        SetColor(r, g, b, rewriteHex: true);
+        SetColor(r, g, b);
         AddToHistory();
         _status.Set($"Color set to {CanonicalHex}.", StatusKind.Info);
     }
@@ -208,6 +259,7 @@ public sealed partial class ColorPickerViewModel : ObservableObject
     [RelayCommand]
     private void ClearHistory()
     {
+        _pendingSample?.Cancel();
         History.Clear();
         OnPropertyChanged(nameof(HasHistory));
     }
@@ -229,21 +281,28 @@ public sealed partial class ColorPickerViewModel : ObservableObject
         OnPropertyChanged(nameof(HasHistory));
     }
 
-    private void SetColor(int red, int green, int blue, bool rewriteHex)
+    private void SetColor(int red, int green, int blue, Input editing = Input.None)
     {
+        _pendingSample?.Cancel();
+        HasPendingEdit = editing != Input.None;
         _updating = true;
         try
         {
             Red = ColorLogic.Clamp(red);
             Green = ColorLogic.Clamp(green);
             Blue = ColorLogic.Clamp(blue);
-            if (rewriteHex)
+            // Preserve the active text and caret, especially at 3 or 4 digits of a longer HEX value.
+            if (editing != Input.Hex) Hex = CanonicalHex;
+            IsHexValid = true;
+            if (editing != Input.Channels)
             {
-                Hex = ColorLogic.FormatHex(Red, Green, Blue);
-                IsHexValid = true;
+                RedText = Red.ToString(CultureInfo.InvariantCulture);
+                GreenText = Green.ToString(CultureInfo.InvariantCulture);
+                BlueText = Blue.ToString(CultureInfo.InvariantCulture);
             }
-            Rgb = ColorLogic.FormatRgb(Red, Green, Blue);
-            Hsl = ColorLogic.FormatHsl(Red, Green, Blue);
+            if (editing != Input.Rgb) Rgb = ColorLogic.FormatRgb(Red, Green, Blue);
+            if (editing != Input.Hsl) Hsl = ColorLogic.FormatHsl(Red, Green, Blue);
+            InputError = string.Empty;
             var brush = new SolidColorBrush(MediaColor.FromRgb((byte)Red, (byte)Green, (byte)Blue));
             brush.Freeze();
             SwatchBrush = brush;
@@ -257,6 +316,7 @@ public sealed partial class ColorPickerViewModel : ObservableObject
 
     private void Copy(string text, string message)
     {
+        if (!CanCopy) return;
         if (ClipboardService.TrySetText(text))
             _status.Set(message, StatusKind.Success);
         else
@@ -283,23 +343,49 @@ public sealed partial class ColorPickerViewModel : ObservableObject
         public IntPtr Handle { get; } = handle;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT
+    internal sealed class ScreenPickSession(ColorPickerViewModel picker, Func<Task> clearOverlay, Action finish)
     {
-        public int X;
-        public int Y;
+        private bool _finished;
+        public bool IsSampling { get; private set; }
+
+        public async Task PickAsync()
+        {
+            if (_finished || IsSampling) return;
+            // Hide deactivates the overlay synchronously. Only a loss of focus before the click cancels.
+            IsSampling = true;
+            try
+            {
+                var point = picker._screen.ClickPosition();
+                picker._pendingSample = this;
+                await clearOverlay();
+                if (_finished) return;
+                picker._pendingSample = null;
+                picker.SampleScreenPixelAt(point.X, point.Y);
+            }
+            catch (Exception ex)
+            {
+                picker._log.Error("ColorPicker sample", ex);
+                if (!_finished) picker._status.Set("Screen pixel sample failed.", StatusKind.Warning);
+            }
+            finally
+            {
+                Finish();
+            }
+        }
+
+        public void Cancel()
+        {
+            if (_finished) return;
+            picker._status.Set("Screen pick cancelled.");
+            Finish();
+        }
+
+        private void Finish()
+        {
+            if (_finished) return;
+            _finished = true;
+            if (picker._pendingSample == this) picker._pendingSample = null;
+            finish();
+        }
     }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out POINT lpPoint);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDc);
-
-    [DllImport("gdi32.dll")]
-    private static extern int GetPixel(IntPtr hdc, int x, int y);
 }

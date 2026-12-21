@@ -34,7 +34,7 @@
                        Margin="0,10,0,20"
                        TextWrapping="Wrap"
                        Foreground="{DynamicResource TextSecondaryBrush}"
-                       Text="PowerDesk can minimize before picking so it does not cover the color you want. Left-click samples a pixel; right-click or Esc cancels."/>
+                       Text="Minimize PowerDesk to reach a color behind it, or keep it visible. Left-click a pixel to sample it. Right-click, press Esc or switch windows to cancel."/>
 
             <Grid Grid.Row="2">
                 <Grid.ColumnDefinitions>
