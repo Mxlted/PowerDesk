@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Threading;
 using PowerDesk.Core.Models;
 using Button = System.Windows.Controls.Button;
 using Color = System.Windows.Media.Color;
@@ -38,43 +37,31 @@ public sealed class ThemeContrastTests
     }
 
     [Fact]
-    public Task GeneratedButtonLabels_InheritTheActionForegroundAcrossThemeChanges()
+    public Task GeneratedButtonLabels_InheritTheActionForegroundAcrossThemeChanges() => WpfTest.RunAsync(() =>
     {
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                var panel = new System.Windows.Controls.StackPanel();
-                var dictionaries = panel.Resources.MergedDictionaries;
-                dictionaries.Add(Load("Themes/Dark"));
-                dictionaries.Add(Load("Styles"));
-                var buttons = new[] { "PrimaryButton", "DangerButton" }
-                    .Select(key => new Button { Style = (Style)panel.FindResource(key), Content = "Action" })
-                    .ToArray();
-                foreach (var button in buttons) panel.Children.Add(button);
+        var panel = new System.Windows.Controls.StackPanel();
+        var dictionaries = panel.Resources.MergedDictionaries;
+        dictionaries.Add(Load("Themes/Dark"));
+        dictionaries.Add(Load("Styles"));
+        var buttons = new[] { "PrimaryButton", "DangerButton" }
+            .Select(key => new Button { Style = (Style)panel.FindResource(key), Content = "Action" })
+            .ToArray();
+        foreach (var button in buttons) panel.Children.Add(button);
 
-                foreach (var theme in Enum.GetValues<AppTheme>())
-                {
-                    dictionaries[0] = Load($"Themes/{theme}");
-                    panel.Measure(new System.Windows.Size(300, 200));
-                    panel.Arrange(new Rect(0, 0, 300, 200));
-                    foreach (var button in buttons)
-                    {
-                        var label = FindLabel(button);
-                        Assert.NotNull(label);
-                        Assert.Same(panel.FindResource("OnAccentBrush"), label.Foreground);
-                    }
-                }
-                done.SetResult();
+        foreach (var theme in Enum.GetValues<AppTheme>())
+        {
+            dictionaries[0] = Load($"Themes/{theme}");
+            panel.Measure(new System.Windows.Size(300, 200));
+            panel.Arrange(new Rect(0, 0, 300, 200));
+            foreach (var button in buttons)
+            {
+                var label = FindLabel(button);
+                Assert.NotNull(label);
+                Assert.Same(panel.FindResource("OnAccentBrush"), label.Foreground);
             }
-            catch (Exception ex) { done.SetException(ex); }
-            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return done.Task.WaitAsync(TimeSpan.FromSeconds(10));
-    }
+        }
+        return Task.CompletedTask;
+    }, timeoutSeconds: 10);
 
     private static ResourceDictionary Load(string name) =>
         (ResourceDictionary)System.Windows.Application.LoadComponent(

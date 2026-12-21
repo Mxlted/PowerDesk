@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.IO;
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Permissions;
 using PowerDesk.Core.Services;
 using PowerDesk.Modules.FileLockFinder.Models;
@@ -37,7 +36,7 @@ public sealed class FileLockFinderWorkflowTests
         public void Dispose() => Disposed = true;
     }
 
-    private sealed class Fixture : ILogger, IConfirmationService
+    private sealed class Fixture : IConfirmationService
     {
         public readonly StatusService Status = new();
         public readonly RecentActionsService Recent = new();
@@ -51,7 +50,7 @@ public sealed class FileLockFinderWorkflowTests
         public Func<string, CancellationToken, Task<FileLockScanResult>> Scan = (_, _) => Task.FromResult(Result(Owner(Started)));
 
         public FileLockFinderViewModel Open()
-            => new(this, Status, Recent, new PermissionService(), this, (path, token) =>
+            => new(new NullLogger(), Status, Recent, new PermissionService(), this, (path, token) =>
             {
                 Scans.Add((path, token));
                 return Scan(path, token);
@@ -76,10 +75,6 @@ public sealed class FileLockFinderWorkflowTests
             DuringPrompt?.Invoke();
             return Confirmed;
         }
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
     }
 
     [Fact]

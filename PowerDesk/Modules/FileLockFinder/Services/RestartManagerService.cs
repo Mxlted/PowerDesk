@@ -122,18 +122,17 @@ public sealed class RestartManagerService
                 foreach (var (path, attributes) in readFolder(folder))
                 {
                     token.ThrowIfCancellationRequested();
-                    // Look ahead by one so a folder with exactly 512 files can still be complete.
                     if (++entries > FileLockLogic.MaxFolderEntries) return Finish(entryLimit: true);
                     if ((attributes & FileAttributes.Directory) != 0)
                     {
                         if ((attributes & FileAttributes.ReparsePoint) != 0) links++;
                         else pending.Enqueue(path);
+                        continue;
                     }
-                    else
-                    {
-                        if (files.Count == FileLockLogic.MaxRegisteredResources) return Finish(fileLimit: true);
-                        files.Add(path);
-                    }
+
+                    // Only an extra file proves that the scan hit the limit.
+                    if (files.Count == FileLockLogic.MaxRegisteredResources) return Finish(fileLimit: true);
+                    files.Add(path);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

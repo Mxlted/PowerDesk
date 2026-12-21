@@ -51,46 +51,44 @@ internal sealed class HotkeyService(ILogger log, IHotkeyHost host) : IDisposable
                 available = false;
             }
 
-            foreach (var b in plan.ToRegister)
+            foreach (var binding in plan.ToRegister)
             {
-                if (!available)
-                {
-                    failures.Add((b, "Hotkey host unavailable. Try Re-apply."));
-                    continue;
-                }
-                if (_idToBinding.Count == LastId - FirstId + 1)
-                {
-                    failures.Add((b, "Too many active hotkeys."));
-                    continue;
-                }
-
-                // Avoid immediately recycling an ID while an old WM_HOTKEY can still be queued.
-                int id;
-                do
-                {
-                    id = _nextId;
-                    _nextId = id == LastId ? FirstId : id + 1;
-                } while (_idToBinding.ContainsKey(id));
-
-                try
-                {
-                    var mods = WindowSizerLogic.NormalizeModifiers(b.Modifiers) | MOD_NOREPEAT;
-                    if (host.Register(id, mods, b.VirtualKey) is int error)
-                    {
-                        var reason = WindowSizerLogic.DescribeRegisterFailure(error);
-                        failures.Add((b, reason));
-                        log.Warn($"Hotkey register failed: {b.DisplayText} ({b.ActionLabel}): {reason}");
-                    }
-                    else _idToBinding.Add(id, b);
-                }
-                catch (Exception ex)
-                {
-                    failures.Add((b, "Registration failed. Try Re-apply."));
-                    log.Error($"Hotkey register threw for {b.DisplayText}", ex);
-                }
+                var reason = available ? Register(binding) : "Hotkey host unavailable. Try Re-apply.";
+                if (reason is not null) failures.Add((binding, reason));
             }
         });
         return new(ActiveCount, failures);
+    }
+
+    private string? Register(HotkeyBinding binding)
+    {
+        if (_idToBinding.Count == LastId - FirstId + 1) return "Too many active hotkeys.";
+
+        // A queued WM_HOTKEY can still refer to a recently unregistered ID.
+        int id;
+        do
+        {
+            id = _nextId;
+            _nextId = id == LastId ? FirstId : id + 1;
+        } while (_idToBinding.ContainsKey(id));
+
+        try
+        {
+            var mods = WindowSizerLogic.NormalizeModifiers(binding.Modifiers) | MOD_NOREPEAT;
+            if (host.Register(id, mods, binding.VirtualKey) is int error)
+            {
+                var reason = WindowSizerLogic.DescribeRegisterFailure(error);
+                log.Warn($"Hotkey register failed: {binding.DisplayText} ({binding.ActionLabel}): {reason}");
+                return reason;
+            }
+            _idToBinding.Add(id, binding);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            log.Error($"Hotkey register threw for {binding.DisplayText}", ex);
+            return "Registration failed. Try Re-apply.";
+        }
     }
 
     public void UnregisterAll() => UiDispatcher.Invoke(UnregisterAllCore);
@@ -118,18 +116,18 @@ internal sealed class HotkeyService(ILogger log, IHotkeyHost host) : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (!_disposed && msg == WM_HOTKEY &&
-            _idToBinding.TryGetValue(unchecked((int)wParam), out var binding) && binding.Enabled)
-        {
-            var chord = unchecked((uint)lParam);
-            if (binding.VirtualKey != chord >> 16 ||
-                WindowSizerLogic.NormalizeModifiers(binding.Modifiers) != WindowSizerLogic.NormalizeModifiers(chord))
-                return IntPtr.Zero;
+        if (_disposed || msg != WM_HOTKEY ||
+            !_idToBinding.TryGetValue(unchecked((int)wParam), out var binding) || !binding.Enabled)
+            return IntPtr.Zero;
 
-            handled = true;
-            try { HotkeyPressed?.Invoke(this, binding); }
-            catch (Exception ex) { log.Error("Hotkey handler", ex); }
-        }
+        var chord = unchecked((uint)lParam);
+        if (binding.VirtualKey != chord >> 16 ||
+            WindowSizerLogic.NormalizeModifiers(binding.Modifiers) != WindowSizerLogic.NormalizeModifiers(chord))
+            return IntPtr.Zero;
+
+        handled = true;
+        try { HotkeyPressed?.Invoke(this, binding); }
+        catch (Exception ex) { log.Error("Hotkey handler", ex); }
         return IntPtr.Zero;
     }
 

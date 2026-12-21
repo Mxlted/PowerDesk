@@ -183,13 +183,23 @@ public sealed partial class DnsDeskViewModel : ObservableObject
 
     private void UpdatePreview()
     {
-        _plan = SelectedAdapter is null || SelectedProfile is null
-            ? null : DnsLogic.PlanApply(SelectedAdapter, BuildEffectiveProfile());
+        var profile = IsCustomProfile ? CustomProfile() : SelectedProfile;
+        _plan = SelectedAdapter is null || profile is null ? null : DnsLogic.PlanApply(SelectedAdapter, profile);
         OnPropertyChanged(nameof(Ipv4Preview));
         OnPropertyChanged(nameof(Ipv6Preview));
         OnPropertyChanged(nameof(PreviewNotice));
         ApplyProfileCommand.NotifyCanExecuteChanged();
     }
+
+    private DnsProfile CustomProfile() => new()
+    {
+        Name = "Custom",
+        IsCustom = true,
+        Ipv4Primary = CustomIpv4Primary,
+        Ipv4Secondary = CustomIpv4Secondary,
+        Ipv6Primary = CustomIpv6Primary,
+        Ipv6Secondary = CustomIpv6Secondary,
+    };
 
     private bool CanApplyProfile() => !IsBusy && IsAdmin && _plan is { Error: null };
 
@@ -269,23 +279,4 @@ public sealed partial class DnsDeskViewModel : ObservableObject
 
     [RelayCommand]
     private void RelaunchAsAdmin() => _permissions.RequestElevation(_status);
-
-    /// <summary>
-    /// The profile that will actually be applied: the selected preset, or a normalized copy of the
-    /// custom addresses typed into the view.
-    /// </summary>
-    internal DnsProfile BuildEffectiveProfile()
-    {
-        var selected = SelectedProfile ?? Profiles[0];
-        if (!selected.IsCustom) return DnsLogic.Normalize(selected);
-        return DnsLogic.Normalize(new DnsProfile
-        {
-            Name = "Custom",
-            IsCustom = true,
-            Ipv4Primary = CustomIpv4Primary,
-            Ipv4Secondary = CustomIpv4Secondary,
-            Ipv6Primary = CustomIpv6Primary,
-            Ipv6Secondary = CustomIpv6Secondary,
-        });
-    }
 }

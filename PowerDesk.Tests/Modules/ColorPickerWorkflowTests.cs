@@ -1,5 +1,4 @@
 using System.Drawing;
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Services;
 using PowerDesk.Modules.ColorPicker.Services;
 using PowerDesk.Modules.ColorPicker.ViewModels;
@@ -7,7 +6,7 @@ using ScreenPickSession = PowerDesk.Modules.ColorPicker.ViewModels.ColorPickerVi
 
 namespace PowerDesk.Tests.Modules;
 
-public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
+public sealed class ColorPickerWorkflowTests : IScreenPixelReader
 {
     private readonly StatusService _status = new();
     private readonly List<Point> _reads = [];
@@ -33,10 +32,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
         return _colorRef;
     }
 
-    string ILogger.LogFilePath => string.Empty;
-    void ILogger.Info(string message) { }
-    void ILogger.Warn(string message) { }
-    void ILogger.Error(string message, Exception? ex) { }
+    private ColorPickerViewModel CreateVm() => new(new NullLogger(), _status, this);
 
     private ScreenPickSession Start(ColorPickerViewModel vm) => new(vm, () =>
     {
@@ -55,7 +51,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [Fact]
     public void ImmediateCommand_UsesTheLiveCursorAndSupportsQuietFailure()
     {
-        var vm = new ColorPickerViewModel(this, _status, this);
+        var vm = CreateVm();
         _cursor = new Point(-50, 7);
         vm.SampleCursorPixelCommand.Execute(null);
         Assert.Equal(_cursor.Value, Assert.Single(_reads));
@@ -73,7 +69,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [Fact]
     public async Task Click_RemembersPhysicalPositionBeforeOverlayClears()
     {
-        var vm = new ColorPickerViewModel(this, _status, this);
+        var vm = CreateVm();
         var pending = Start(vm).PickAsync();
         Assert.Empty(_reads);
         _cursor = new Point(812, 111);
@@ -90,7 +86,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [Fact]
     public async Task CloseWhileHidden_DiscardsThePendingSample()
     {
-        var vm = new ColorPickerViewModel(this, _status, this);
+        var vm = CreateVm();
         var session = Start(vm);
         var pending = session.PickAsync();
         session.Cancel();
@@ -109,7 +105,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [InlineData("#ccff00")]
     public async Task KeepVisible_EditingDuringTheDelaySupersedesThePick(string draft)
     {
-        var vm = new ColorPickerViewModel(this, _status, this);
+        var vm = CreateVm();
         var pending = Start(vm).PickAsync();
         vm.Hex = draft;
         _cleared.SetResult();
@@ -123,7 +119,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [Fact]
     public async Task KeepVisible_ImmediateSampleSupersedesTheEarlierClick()
     {
-        var vm = new ColorPickerViewModel(this, _status, this);
+        var vm = CreateVm();
         var pending = Start(vm).PickAsync();
         _cursor = new Point(29, 56);
         vm.SampleCursorPixelCommand.Execute(null);
@@ -139,7 +135,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [Fact]
     public async Task SecondClickWhileHidden_DoesNotStartAnotherSample()
     {
-        var session = Start(new ColorPickerViewModel(this, _status, this));
+        var session = Start(CreateVm());
         var first = session.PickAsync();
         var second = session.PickAsync();
         _cleared.SetResult();
@@ -153,7 +149,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [Fact]
     public async Task CancelBeforeClick_ClosesOnceAndIgnoresLaterInput()
     {
-        var vm = new ColorPickerViewModel(this, _status, this);
+        var vm = CreateVm();
         var session = Start(vm);
         session.Cancel();
         session.Cancel();
@@ -169,7 +165,7 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [Fact]
     public async Task CancelAndRepick_LateFailureCannotReplaceNewerStatusOrHistory()
     {
-        var vm = new ColorPickerViewModel(this, _status, this);
+        var vm = CreateVm();
         var first = Start(vm);
         var old = first.PickAsync();
         first.Cancel();
@@ -192,7 +188,8 @@ public sealed class ColorPickerWorkflowTests : IScreenPixelReader, ILogger
     [InlineData("exception")]
     public async Task FailedPick_KeepsDraftAndReleasesOverlayForRetry(string failure)
     {
-        var vm = new ColorPickerViewModel(this, _status, this) { Hex = "#c" };
+        var vm = CreateVm();
+        vm.Hex = "#c";
         if (failure == "click") _cursor = null;
         if (failure == "hide") _cleared.SetException(new InvalidOperationException("Hide failed"));
         else _cleared.SetResult();

@@ -24,14 +24,11 @@ internal sealed class SingleInstance(string name, ILogger log) : IDisposable
             try
             {
                 candidate = new Mutex(true, name + ".SingleInstance", out var created);
-                try
+                if (!created)
                 {
-                    var remaining = timeout - clock.Elapsed;
-                    if (!created && timeout == TimeSpan.Zero) return SignalOwner();
-                    if (!created && (remaining <= TimeSpan.Zero || !candidate.WaitOne(remaining)))
-                        return InstanceResult.TimedOut;
+                    if (timeout == TimeSpan.Zero) return SignalOwner();
+                    if (!WaitForOwner(candidate, timeout - clock.Elapsed)) return InstanceResult.TimedOut;
                 }
-                catch (AbandonedMutexException) { /* WaitOne transferred ownership. */ }
                 _mutex = candidate;
                 candidate = null;
                 break;
@@ -59,18 +56,25 @@ internal sealed class SingleInstance(string name, ILogger log) : IDisposable
         return InstanceResult.Acquired;
     }
 
+    private static bool WaitForOwner(Mutex mutex, TimeSpan remaining)
+    {
+        if (remaining <= TimeSpan.Zero) return false;
+        try { return mutex.WaitOne(remaining); }
+        catch (AbandonedMutexException) { return true; } // WaitOne transferred ownership.
+    }
+
     private InstanceResult SignalOwner()
     {
         try
         {
-            if (EventWaitHandle.TryOpenExisting(ActivationName, out var signal))
-            {
-                using (signal)
-                    if (signal.Set()) return InstanceResult.Activated;
-            }
+            if (!EventWaitHandle.TryOpenExisting(ActivationName, out var signal)) return InstanceResult.Unavailable;
+            using (signal) return signal.Set() ? InstanceResult.Activated : InstanceResult.Unavailable;
         }
-        catch (Exception ex) { log.Warn($"Activation unavailable: {ex.Message}"); }
-        return InstanceResult.Unavailable;
+        catch (Exception ex)
+        {
+            log.Warn($"Activation unavailable: {ex.Message}");
+            return InstanceResult.Unavailable;
+        }
     }
 
     // The child waits on the same mutex. A failed launch or cancelled UAC prompt

@@ -1,5 +1,4 @@
 using System.IO;
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Services;
 using PowerDesk.Core.Storage;
 using PowerDesk.Modules.MonitorDesk.Models;
@@ -28,7 +27,7 @@ public sealed class MonitorDeskWorkflowTests
     };
 
     // Pending registry positions and the visible desktop are separate until Commit.
-    private sealed class Fixture : IDisplayApi, ILogger, IConfirmationService
+    private sealed class Fixture : IDisplayApi, IConfirmationService
     {
         public MonitorInfo[] Connected = Original;
         public readonly List<MonitorLayoutDisplay> Stages = [];
@@ -75,7 +74,8 @@ public sealed class MonitorDeskWorkflowTests
 
         public MonitorDeskViewModel Open()
         {
-            var vm = new MonitorDeskViewModel(this, new JsonStorageService(this), Status, Recent, this, string.Empty)
+            var log = new NullLogger();
+            var vm = new MonitorDeskViewModel(log, new JsonStorageService(log), Status, Recent, this, string.Empty)
             {
                 Confirmation = this, SelectedLayout = Swap,
             };
@@ -89,11 +89,6 @@ public sealed class MonitorDeskWorkflowTests
             DuringPrompt?.Invoke();
             return Confirmed;
         }
-
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
     }
 
     [Fact]

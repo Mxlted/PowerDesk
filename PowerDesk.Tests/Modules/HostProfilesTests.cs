@@ -1,5 +1,4 @@
 using System.Text;
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Permissions;
 using PowerDesk.Core.Services;
 using PowerDesk.Core.Storage;
@@ -244,14 +243,6 @@ public sealed class HostProfilesFileTests : IDisposable
         foreach (var file in Directory.EnumerateFiles(_dir, "*", SearchOption.AllDirectories))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(_dir, recursive: true);
-    }
-
-    private sealed class NullLogger : ILogger
-    {
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
     }
 
     private sealed class FakeConfirm : IConfirmationService

@@ -1,7 +1,5 @@
 using System.IO;
 using System.Windows.Interop;
-using System.Windows.Threading;
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Models;
 using PowerDesk.Core.Services;
 using PowerDesk.Core.Storage;
@@ -39,7 +37,7 @@ public sealed class WindowSizerWorkflowTests
         };
     }
 
-    private sealed class Fixture : IWindowApi, IHotkeyHost, ILogger, IDisposable
+    private sealed class Fixture : IWindowApi, IHotkeyHost, IDisposable
     {
         private readonly string _dir = Directory.CreateTempSubdirectory("PowerDeskTests-").FullName;
         public string SettingsPath => Path.Combine(_dir, "settings.json");
@@ -60,7 +58,8 @@ public sealed class WindowSizerWorkflowTests
 
         public Fixture()
         {
-            Vm = new(this, new JsonStorageService(this), Status, Recent, App, this, this, SettingsPath);
+            var log = new NullLogger();
+            Vm = new(log, new JsonStorageService(log), Status, Recent, App, this, this, SettingsPath);
         }
 
         public async Task Start(bool visible = true, string json = """{"autoRefreshSeconds":0}""")
@@ -161,11 +160,6 @@ public sealed class WindowSizerWorkflowTests
             return handled;
         }
 
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
-
         public void Dispose()
         {
             Vm.Stop();
@@ -173,29 +167,11 @@ public sealed class WindowSizerWorkflowTests
         }
     }
 
-    // Keep changes to the DispatcherTimer, bound rows and refresh continuations on one UI thread.
-    private static Task RunAsync(Func<Fixture, Task> test)
+    private static Task RunAsync(Func<Fixture, Task> test) => WpfTest.RunAsync(async () =>
     {
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            dispatcher.InvokeAsync(new Action(async () =>
-            {
-                try
-                {
-                    using (var f = new Fixture()) await test(f);
-                    done.SetResult();
-                }
-                catch (Exception ex) { done.SetException(ex); }
-                finally { dispatcher.InvokeShutdown(); }
-            }));
-            Dispatcher.Run();
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return done.Task.WaitAsync(TimeSpan.FromSeconds(15));
-    }
+        using var fixture = new Fixture();
+        await test(fixture);
+    }, timeoutSeconds: 15);
 
     [Fact]
     public Task Merge_UpdatesTitleAndGeometryInPlace_PreservesDraft_ThenDropsReusedHandle() => RunAsync(async f =>
@@ -571,7 +547,8 @@ public sealed class WindowSizerWorkflowTests
         Assert.Single(f.Active);
         Assert.False(vm.HasHotkeyWarning);
         await vm.ShutdownAsync();
-        var saved = await new JsonStorageService(f).LoadAsync<WindowSizerSettings>(f.SettingsPath, () => throw new InvalidOperationException());
+        var saved = await new JsonStorageService(new NullLogger()).LoadAsync<WindowSizerSettings>(
+            f.SettingsPath, () => throw new InvalidOperationException());
         Assert.Equal("old", Assert.Single(saved.Hotkeys).Id);
         Assert.Equal(-940, Assert.Single(saved.LayoutPresets).X);
         Assert.Equal(0, saved.AutoRefreshSeconds);

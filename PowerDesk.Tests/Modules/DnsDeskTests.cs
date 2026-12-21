@@ -268,9 +268,10 @@ public sealed class DnsDeskTests
     }
 
     [Fact]
-    public void ViewModel_CustomProfileBuildsFromTypedAddresses()
+    public async Task ViewModel_PreviewsNormalizedCustomAddressesAndSwitchesBackToPresets()
     {
-        var vm = new DnsDeskViewModel(new NullLogger(), new StatusService(), new RecentActionsService(), new PermissionService(), new ConfirmationService());
+        var f = new Fixture { Current = Adapter() };
+        var vm = await f.OpenAsync();
         Assert.False(vm.IsCustomProfile);
 
         vm.SelectedProfile = vm.Profiles.Single(p => p.IsCustom);
@@ -278,13 +279,12 @@ public sealed class DnsDeskTests
         vm.CustomIpv6Primary = "[2620:fe::fe]";
         Assert.True(vm.IsCustomProfile);
 
-        var effective = vm.BuildEffectiveProfile();
-        Assert.Equal("9.9.9.9", effective.Ipv4Primary);
-        Assert.Equal("2620:fe::fe", effective.Ipv6Primary);
-        Assert.Empty(DnsLogic.ValidateProfile(effective));
+        Assert.Null(vm.PreviewNotice);
+        Assert.EndsWith("After · 9.9.9.9 (manual)", vm.Ipv4Preview);
+        Assert.EndsWith("After · 2620:fe::fe (manual)", vm.Ipv6Preview);
 
         vm.SelectedProfile = vm.Profiles.First(p => p.Name == "Google");
-        Assert.Equal("8.8.8.8", vm.BuildEffectiveProfile().Ipv4Primary);
+        Assert.EndsWith("After · 8.8.8.8, 8.8.4.4 (manual)", vm.Ipv4Preview);
     }
 
     [Fact]

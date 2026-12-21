@@ -189,30 +189,18 @@ public sealed class LifecycleTests
     }
 
     [Fact]
-    public Task SessionEnd_PumpsDispatcherForWritesAndReturnsOnTimeout()
+    public Task SessionEnd_PumpsDispatcherForWritesAndReturnsOnTimeout() => WpfTest.RunAsync(() =>
     {
-        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            try
-            {
-                var write = dispatcher.InvokeAsync(() => 42).Task;
-                App.WaitWithPump(write, TimeSpan.FromSeconds(2));
-                Assert.True(write.IsCompletedSuccessfully);
-                var stalled = new TaskCompletionSource();
-                App.WaitWithPump(stalled.Task, TimeSpan.FromMilliseconds(50));
-                Assert.False(stalled.Task.IsCompleted);
-                stalled.SetResult();
-                completed.SetResult();
-            }
-            catch (Exception ex) { completed.SetException(ex); }
-            finally { dispatcher.InvokeShutdown(); }
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
-    }
+        var write = Dispatcher.CurrentDispatcher.InvokeAsync(() => 42).Task;
+        App.WaitWithPump(write, TimeSpan.FromSeconds(2));
+        Assert.True(write.IsCompletedSuccessfully);
+
+        var stalled = new TaskCompletionSource();
+        App.WaitWithPump(stalled.Task, TimeSpan.FromMilliseconds(50));
+        Assert.False(stalled.Task.IsCompleted);
+        stalled.SetResult();
+        return Task.CompletedTask;
+    }, timeoutSeconds: 5);
 
     [Fact]
     public void FailureToCreateTrayIcon_DoesNotProvideAHideTarget()
@@ -300,6 +288,19 @@ public sealed class LifecycleTests
         Assert.Equal(InstanceResult.Activated, second.Acquire(TimeSpan.Zero, () => { }));
         Assert.True(await finished.Task);
         attempting.Dispose();
+    }
+
+    [Fact]
+    public void RelaunchedCopy_TakesOwnershipAfterThePreviousOwnerExitsWithoutReleasing()
+    {
+        using var mutex = new Mutex(false, _name + ".SingleInstance");
+        var owner = new Thread(() => mutex.WaitOne()) { IsBackground = true };
+        owner.Start();
+        Assert.True(owner.Join(TimeSpan.FromSeconds(3)));
+
+        using var child = new SingleInstance(_name, _log);
+        Assert.Equal(InstanceResult.Acquired, child.Acquire(TimeSpan.FromSeconds(2), () => { }));
+        Assert.Empty(_log.Problems);
     }
 
     [Fact]

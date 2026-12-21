@@ -1,13 +1,12 @@
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Models;
 using PowerDesk.Core.Storage;
 
 namespace PowerDesk.Tests.Core;
 
-public sealed class DataResetTests : IDisposable, ILogger
+public sealed class DataResetTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("PowerDeskReset-").FullName;
-    private readonly JsonStorageService _storage;
+    private readonly JsonStorageService _storage = new(new NullLogger());
     private readonly string _settings;
     private readonly string _backup;
     private bool _registered = true;
@@ -15,7 +14,6 @@ public sealed class DataResetTests : IDisposable, ILogger
 
     public DataResetTests()
     {
-        _storage = new(this);
         _settings = Path.Combine(_root, "settings.json");
         var folder = Directory.CreateDirectory(Path.Combine(_root, "Modules", "HostProfiles"));
         _backup = Path.Combine(folder.FullName, "hosts-backup-1");
@@ -162,8 +160,4 @@ public sealed class DataResetTests : IDisposable, ILogger
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
-    string ILogger.LogFilePath => string.Empty;
-    void ILogger.Info(string message) { }
-    void ILogger.Warn(string message) { }
-    void ILogger.Error(string message, Exception? ex) { }
 }

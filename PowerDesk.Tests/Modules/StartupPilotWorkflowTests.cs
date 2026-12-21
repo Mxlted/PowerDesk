@@ -1,7 +1,5 @@
 using System.Text;
-using System.Windows.Threading;
 using Microsoft.Win32;
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Models;
 using PowerDesk.Core.Permissions;
 using PowerDesk.Core.Services;
@@ -27,39 +25,18 @@ public sealed class StartupPilotWorkflowTests
         ServiceStartupType = mode, Enabled = mode == ServiceStartupType.Automatic, RequiresAdmin = true,
     };
 
-    // The VM owns WPF collection views. Keep continuations on the same dispatcher as those views.
-    private static Task RunAsync(Func<Fixture, Task> test)
+    private static Task RunAsync(Func<Fixture, Task> test) => WpfTest.RunAsync(async () =>
     {
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            dispatcher.InvokeAsync(new Action(async () =>
-            {
-                try
-                {
-                    using (var fixture = new Fixture()) await test(fixture);
-                    done.SetResult();
-                }
-                catch (Exception ex) { done.SetException(ex); }
-                finally { dispatcher.InvokeShutdown(); }
-            }));
-            Dispatcher.Run();
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return done.Task.WaitAsync(TimeSpan.FromSeconds(20));
-    }
+        using var fixture = new Fixture();
+        await test(fixture);
+    }, timeoutSeconds: 20);
 
-    private sealed class Fixture : IDisposable, ILogger, IConfirmationService, IStartupSystem
+    private sealed class Fixture : IDisposable, IConfirmationService, IStartupSystem
     {
+        private readonly NullLogger _log = new();
         private readonly string _dir = Directory.CreateTempSubdirectory("PowerDeskTests-").FullName;
         public string FilePath => Path.Combine(_dir, "settings.json");
         public string CsvPath => Path.Combine(_dir, "history.csv");
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
         public void Dispose() => Directory.Delete(_dir, recursive: true);
 
         public readonly StatusService Status = new();
@@ -91,7 +68,7 @@ public sealed class StartupPilotWorkflowTests
 
         public async Task<StartupPilotViewModel> OpenAsync()
         {
-            var vm = new StartupPilotViewModel(this, new JsonStorageService(this), Status, Recent,
+            var vm = new StartupPilotViewModel(_log, new JsonStorageService(_log), Status, Recent,
                 new PermissionService(), this, FilePath, Admin, showMicrosoft =>
                 {
                     Scans.Add(showMicrosoft);
@@ -113,7 +90,7 @@ public sealed class StartupPilotWorkflowTests
 
         public StartupScanResult Snapshot()
         {
-            var scan = new StartupScanResult(this);
+            var scan = new StartupScanResult(_log);
             scan.Items.AddRange(Live.Select(Copy));
             return scan;
         }
