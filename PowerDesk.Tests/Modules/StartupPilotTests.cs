@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using PowerDesk.Core.Services;
 using PowerDesk.Modules.StartupPilot.Models;
 using PowerDesk.Modules.StartupPilot.Services;
 
@@ -39,53 +40,28 @@ public sealed class StartupPilotTests
 
     // ------------------------------------------------------------------ command-line parsing
 
-    private static readonly string[] NoSearchDirs = Array.Empty<string>();
     private static bool Never(string _) => false;
 
-    private static string Extract(string cmd, Func<string, bool>? exists = null, params string[] searchDirs) =>
-        StartupPilotLogic.ExtractExecutablePath(cmd, exists ?? Never, searchDirs.Length == 0 ? NoSearchDirs : searchDirs);
+    private static string Extract(string? cmd, Func<string, bool>? exists = null, params string[] searchDirs) =>
+        StartupPilotLogic.ExtractExecutablePath(cmd, exists ?? Never, searchDirs);
 
-    [Fact]
-    public void Extract_QuotedPathWithArguments_ReturnsPathOnly()
+    [Theory]
+    [InlineData(@"""C:\Program Files\Vendor\App.exe"" --minimized /tray", @"C:\Program Files\Vendor\App.exe")]
+    [InlineData(@"C:\Program Files\Vendor\App.exe -autostart", @"C:\Program Files\Vendor\App.exe")]
+    [InlineData(@"C:\apps\execute\run.bat /x", @"C:\apps\execute\run.bat")]
+    [InlineData(@"C:\tools\run.bat C:\other\thing.exe", @"C:\tools\run.bat")]
+    [InlineData(@"""C:\Program Files\Vendor\App.exe", @"C:\Program Files\Vendor\App.exe")]
+    public void Extract_SeparatesExecutableFromArguments(string command, string expected)
     {
-        Assert.Equal(@"C:\Program Files\Vendor\App.exe", Extract(@"""C:\Program Files\Vendor\App.exe"" --minimized /tray"));
-    }
-
-    [Fact]
-    public void Extract_UnquotedPathWithSpacesAndArguments_ReturnsUpToExtension()
-    {
-        Assert.Equal(@"C:\Program Files\Vendor\App.exe", Extract(@"C:\Program Files\Vendor\App.exe -autostart"));
-    }
-
-    [Fact]
-    public void Extract_ExtensionInsideDirectoryName_IsNotMistakenForExecutable()
-    {
-        // ".exe" appears inside "execute" but the real program is run.bat.
-        Assert.Equal(@"C:\apps\execute\run.bat", Extract(@"C:\apps\execute\run.bat /x"));
-    }
-
-    [Fact]
-    public void Extract_MultipleExtensions_PicksEarliestBoundary()
-    {
-        Assert.Equal(@"C:\tools\run.bat", Extract(@"C:\tools\run.bat C:\other\thing.exe"));
-    }
-
-    [Fact]
-    public void Extract_UnterminatedQuote_StripsLeadingQuote()
-    {
-        Assert.Equal(@"C:\Program Files\Vendor\App.exe", Extract(@"""C:\Program Files\Vendor\App.exe"));
+        Assert.Equal(expected, Extract(command));
     }
 
     [Fact]
     public void Extract_ExpandsEnvironmentVariables()
     {
-        Environment.SetEnvironmentVariable("POWERDESK_TEST_DIR", @"C:\PdTest");
-        try
-        {
-            Assert.Equal(@"C:\PdTest\bin\tool.exe", Extract(@"""%POWERDESK_TEST_DIR%\bin\tool.exe"" /q"));
-            Assert.Equal(@"C:\PdTest\bin\tool.exe", Extract(@"%POWERDESK_TEST_DIR%\bin\tool.exe /q"));
-        }
-        finally { Environment.SetEnvironmentVariable("POWERDESK_TEST_DIR", null); }
+        var expected = Environment.ExpandEnvironmentVariables(@"%SystemRoot%\bin\tool.exe");
+        Assert.Equal(expected, Extract(@"""%SystemRoot%\bin\tool.exe"" /q"));
+        Assert.Equal(expected, Extract(@"%SystemRoot%\bin\tool.exe /q"));
     }
 
     [Theory]
@@ -118,7 +94,7 @@ public sealed class StartupPilotTests
     [InlineData("   ")]
     public void Extract_Empty_ReturnsEmpty(string? command)
     {
-        Assert.Equal(string.Empty, Extract(command!));
+        Assert.Equal(string.Empty, Extract(command));
     }
 
     [Fact]
@@ -137,12 +113,14 @@ public sealed class StartupPilotTests
     [InlineData(new byte[] { 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, true)]
     [InlineData(new byte[] { 0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, false)]
     [InlineData(new byte[] { 0x02 }, true)]
+    [InlineData(new byte[] { 0x07 }, false)]
     [InlineData(new byte[] { 0x00, 0, 0, 0 }, null)]
     [InlineData(new byte[0], null)]
     [InlineData(null, null)]
-    public void ParseStartupApprovedBlob_DecodesState(byte[]? data, bool? expected)
+    public void StartupPilotAndRegistration_DecodeTheSameApprovalState(byte[]? data, bool? expected)
     {
         Assert.Equal(expected, StartupPilotLogic.ParseStartupApprovedBlob(data));
+        Assert.Equal(expected, StartupRegistration.ParseApprovedBlob(data));
     }
 
     [Fact]
@@ -152,6 +130,7 @@ public sealed class StartupPilotTests
         Assert.Equal(12, blob.Length);
         Assert.Equal(0x02, blob[0]);
         Assert.All(blob.Skip(1), b => Assert.Equal(0, b));
+        Assert.True(StartupPilotLogic.ParseStartupApprovedBlob(blob));
     }
 
     [Fact]
@@ -161,17 +140,13 @@ public sealed class StartupPilotTests
         var blob = StartupPilotLogic.BuildStartupApprovedBlob(enable: false, disabledAt: when);
         Assert.Equal(12, blob.Length);
         Assert.Equal(0x03, blob[0]);
-        Assert.Equal(0, blob[1]); Assert.Equal(0, blob[2]); Assert.Equal(0, blob[3]);
+        Assert.All(blob[1..4], b => Assert.Equal(0, b));
         var fileTime = BitConverter.ToInt64(blob, 4);
         Assert.Equal(when, DateTime.FromFileTimeUtc(fileTime));
-    }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void StartupApprovedBlob_RoundTrips(bool enable)
-    {
-        Assert.Equal(enable, StartupPilotLogic.ParseStartupApprovedBlob(StartupPilotLogic.BuildStartupApprovedBlob(enable)));
+        var now = StartupPilotLogic.BuildStartupApprovedBlob(enable: false);
+        Assert.True(BitConverter.ToInt64(now, 4) > 0);
+        Assert.False(StartupPilotLogic.ParseStartupApprovedBlob(now));
     }
 
     // ------------------------------------------------------------------ registry key mapping / locators

@@ -1,4 +1,3 @@
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Services;
 using PowerDesk.Modules.ColorPicker.Services;
 using PowerDesk.Modules.ColorPicker.ViewModels;
@@ -7,14 +6,6 @@ namespace PowerDesk.Tests.Modules;
 
 public sealed class ColorPickerTests
 {
-    private sealed class NullLogger : ILogger
-    {
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
-    }
-
     // ---------- hex parsing ----------
 
     [Theory]
@@ -305,9 +296,6 @@ public sealed class ColorPickerTests
         Assert.Equal((255, 255, 255), (vm.Red, vm.Green, vm.Blue));
         Assert.True(vm.IsHexValid);
         Assert.Equal("#ffffff", vm.CanonicalHex);
-
-        vm.Hex = "#ff0";
-        Assert.Equal((255, 255, 0), (vm.Red, vm.Green, vm.Blue));
 
         vm.Hex = "#ff0a";  // #RGBA -> ff ff 00, alpha ignored
         Assert.Equal((255, 255, 0), (vm.Red, vm.Green, vm.Blue));

@@ -220,11 +220,7 @@ public sealed class HostProfilesTests
     [InlineData(null, "hosts.txt")]
     [InlineData("...", "hosts.txt")]
     public void ExportFileName_IsSafeForTheFileSystem(string? name, string expected)
-    {
-        var result = HostProfilesLogic.ExportFileName(name);
-        Assert.Equal(expected, result);
-        Assert.DoesNotContain(result, c => Path.GetInvalidFileNameChars().Contains(c));
-    }
+        => Assert.Equal(expected, HostProfilesLogic.ExportFileName(name));
 }
 
 public sealed class HostProfilesFileTests : IDisposable

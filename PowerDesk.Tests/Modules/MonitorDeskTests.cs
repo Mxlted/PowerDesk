@@ -334,36 +334,19 @@ public sealed class MonitorDeskTests
         Assert.Empty(MonitorLayoutLogic.Validate(stacked));
     }
 
-    [Fact]
-    public void Validate_RejectsOverlap()
+    [Theory]
+    [InlineData(1000, 0, "overlaps")]
+    [InlineData(2000, 0, "does not touch")]
+    [InlineData(1920, 1080, "does not touch")]
+    public void Validate_RejectsOverlapGapsAndCornerOnlyContact(int x, int y, string expected)
     {
         var layout = new[]
         {
             Display(@"\\.\DISPLAY1", 0, 0, primary: true),
-            Display(@"\\.\DISPLAY2", 1000, 0),
+            Display(@"\\.\DISPLAY2", x, y),
         };
 
-        var problems = MonitorLayoutLogic.Validate(layout);
-
-        Assert.Contains(problems, p => p.Contains("overlaps", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public void Validate_RejectsGapsAndCornerOnlyContact()
-    {
-        var gap = new[]
-        {
-            Display(@"\\.\DISPLAY1", 0, 0, primary: true),
-            Display(@"\\.\DISPLAY2", 2000, 0),
-        };
-        var corner = new[]
-        {
-            Display(@"\\.\DISPLAY1", 0, 0, primary: true),
-            Display(@"\\.\DISPLAY2", 1920, 1080),
-        };
-
-        Assert.Contains(MonitorLayoutLogic.Validate(gap), p => p.Contains("does not touch", StringComparison.Ordinal));
-        Assert.Contains(MonitorLayoutLogic.Validate(corner), p => p.Contains("does not touch", StringComparison.Ordinal));
+        Assert.Contains(MonitorLayoutLogic.Validate(layout), p => p.Contains(expected, StringComparison.Ordinal));
     }
 
     [Fact]

@@ -126,30 +126,6 @@ public sealed class WindowSizerTests
     // ---------- filtering helpers ----------
 
     [Theory]
-    [InlineData(@"C:\Users\Example\Desktop\Code\PowerDesk\build", "build ‹ PowerDesk")]
-    [InlineData(@"\\server\share\My Projects\Output\", "Output ‹ My Projects")]
-    [InlineData("D:/Code/App/bin/", "bin ‹ App")]
-    [InlineData(@"C:\Tools", "Tools ‹ C:")]
-    [InlineData(@"C:\", @"C:\")]
-    [InlineData("Mxlted/PowerDesk - Browser", "Mxlted/PowerDesk - Browser")]
-    [InlineData(@"Editor - C:\Code\PowerDesk\build", @"Editor - C:\Code\PowerDesk\build")]
-    [InlineData("", "")]
-    public void DisplayTitle_ShowsTheLastTwoPathPartsWithoutChangingTheTitle(string title, string expected)
-    {
-        var window = new WindowInfo { Title = title };
-        Assert.Equal(expected, window.DisplayTitle);
-        Assert.Equal(title, window.Title);
-    }
-
-    [Fact]
-    public void DisplayTitle_NotifiesTheGridWhenAFolderChanges()
-    {
-        var window = new WindowInfo { Title = @"D:\Code\PowerDesk\build" };
-        Assert.PropertyChanged(window, nameof(WindowInfo.DisplayTitle), () => window.Title = @"D:\Code\PowerDesk\out");
-        Assert.Equal("out ‹ PowerDesk", window.DisplayTitle);
-    }
-
-    [Theory]
     [InlineData(@"\\.\DISPLAY1", "Display 1")]
     [InlineData(@"\\.\DISPLAY12", "Display 12")]
     [InlineData("", "")]
@@ -422,25 +398,38 @@ public sealed class WindowSizerTests
         Assert.Equal(original.Hotkeys[0].Id, back.Hotkeys[0].Id);
     }
 
-    // ---------- model notifications ----------
+    // ---------- window model ----------
+
+    [Theory]
+    [InlineData(@"C:\Code\PowerDesk\build", "build ‹ PowerDesk")]
+    [InlineData(@"\\server\share\My Projects\Output\", "Output ‹ My Projects")]
+    [InlineData("D:/Code/App/bin/", "bin ‹ App")]
+    [InlineData(@"C:\Tools", "Tools ‹ C:")]
+    [InlineData(@"C:\", @"C:\")]
+    [InlineData("Mxlted/PowerDesk - Browser", "Mxlted/PowerDesk - Browser")]
+    [InlineData(@"Editor - C:\Code\build", @"Editor - C:\Code\build")]
+    [InlineData("", "")]
+    public void DisplayTitle_ShowsCurrentFolderFirst(string title, string expected)
+    {
+        var window = new WindowInfo { Title = title };
+        Assert.Equal(expected, window.DisplayTitle);
+        Assert.Equal(title, window.Title);
+    }
 
     [Fact]
-    public void WindowInfo_GeometryAndStateLabel_NotifyWhenUnderlyingValuesChange()
+    public void WindowInfo_NotifiesWhenDerivedPropertiesChange()
     {
         var w = new WindowInfo
         {
             Handle = 1, ProcessId = 101, ProcessCreated = 12, ThreadId = 4, WindowClass = "Editor",
-            Width = 100, Height = 100,
+            Title = @"D:\PowerDesk\build", Width = 100, Height = 100,
         };
-        var changed = new List<string>();
-        w.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? "");
 
-        w.Width = 640;
-        w.IsMaximized = true;
-
-        Assert.Contains(nameof(WindowInfo.Geometry), changed);
-        Assert.Contains(nameof(WindowInfo.StateLabel), changed);
+        Assert.PropertyChanged(w, nameof(WindowInfo.DisplayTitle), () => w.Title = @"D:\PowerDesk\out");
+        Assert.Equal("out ‹ PowerDesk", w.DisplayTitle);
+        Assert.PropertyChanged(w, nameof(WindowInfo.Geometry), () => w.Width = 640);
         Assert.Equal("640 × 100 @ 0,0", w.Geometry);
+        Assert.PropertyChanged(w, nameof(WindowInfo.StateLabel), () => w.IsMaximized = true);
         Assert.Equal("Max", w.StateLabel);
         w.IsMinimized = true;
         Assert.Equal("Min", w.StateLabel);

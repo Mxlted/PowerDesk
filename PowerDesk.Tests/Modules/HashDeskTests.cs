@@ -2,25 +2,28 @@ using System.Text;
 using System.Threading;
 using PowerDesk.Modules.HashDesk.Models;
 using PowerDesk.Modules.HashDesk.Services;
+using static PowerDesk.Tests.Modules.HashSamples;
 
 namespace PowerDesk.Tests.Modules;
 
+internal static class HashSamples
+{
+    internal const string AbcSha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    internal const string AbcSha1 = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    internal const string AbcMd5 = "900150983cd24fb0d6963f7d28e17f72";
+}
+
 public sealed class HashDeskTests
 {
-    private const string AbcSha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    private const string AbcSha1 = "a9993e364706816aba3e25717850c26c9cd0d89d";
-    private const string AbcMd5 = "900150983cd24fb0d6963f7d28e17f72";
     private const string EmptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     private const string EmptySha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
     private const string EmptyMd5 = "d41d8cd98f00b204e9800998ecf8427e";
+    private static readonly HashTriple Abc = new(AbcSha256, AbcSha1, AbcMd5);
 
     [Fact]
     public void ComputeText_KnownVectors()
     {
-        var t = HashDeskLogic.ComputeText("abc");
-        Assert.Equal(AbcSha256, t.Sha256);
-        Assert.Equal(AbcSha1, t.Sha1);
-        Assert.Equal(AbcMd5, t.Md5);
+        Assert.Equal(Abc, HashDeskLogic.ComputeText("abc"));
     }
 
     [Theory]
@@ -28,10 +31,7 @@ public sealed class HashDeskTests
     [InlineData(null)]
     public void ComputeText_EmptyHasNoBom(string? text)
     {
-        var t = HashDeskLogic.ComputeText(text);
-        Assert.Equal(EmptySha256, t.Sha256);
-        Assert.Equal(EmptySha1, t.Sha1);
-        Assert.Equal(EmptyMd5, t.Md5);
+        Assert.Equal(new HashTriple(EmptySha256, EmptySha1, EmptyMd5), HashDeskLogic.ComputeText(text));
     }
 
     [Fact]
@@ -47,10 +47,8 @@ public sealed class HashDeskTests
     {
         var bytes = Encoding.ASCII.GetBytes("abc");
         using var stream = new MemoryStream(bytes);
-        var t = await HashDeskLogic.ComputeStreamAsync(stream, bytes.Length, CancellationToken.None, bufferSize: 1);
-        Assert.Equal(AbcSha256, t.Sha256);
-        Assert.Equal(AbcSha1, t.Sha1);
-        Assert.Equal(AbcMd5, t.Md5);
+        var hashes = await HashDeskLogic.ComputeStreamAsync(stream, bytes.Length, CancellationToken.None, bufferSize: 1);
+        Assert.Equal(Abc, hashes);
     }
 
     [Fact]
@@ -113,20 +111,18 @@ public sealed class HashDeskTests
     [Fact]
     public void Compare_MatchesCaseInsensitivelyAgainstCorrectAlgorithm()
     {
-        var actual = new HashTriple(AbcSha256, AbcSha1, AbcMd5);
-        Assert.Equal(new HashMatch(HashMatchState.Match, HashAlgorithmKind.Sha256), HashDeskLogic.Compare(AbcSha256.ToUpperInvariant(), actual));
-        Assert.Equal(new HashMatch(HashMatchState.Match, HashAlgorithmKind.Sha1), HashDeskLogic.Compare(" 0x" + AbcSha1, actual));
-        Assert.Equal(new HashMatch(HashMatchState.Match, HashAlgorithmKind.Md5), HashDeskLogic.Compare(AbcMd5, actual));
+        Assert.Equal(new HashMatch(HashMatchState.Match, HashAlgorithmKind.Sha256), HashDeskLogic.Compare(AbcSha256.ToUpperInvariant(), Abc));
+        Assert.Equal(new HashMatch(HashMatchState.Match, HashAlgorithmKind.Sha1), HashDeskLogic.Compare(" 0x" + AbcSha1, Abc));
+        Assert.Equal(new HashMatch(HashMatchState.Match, HashAlgorithmKind.Md5), HashDeskLogic.Compare(AbcMd5, Abc));
     }
 
     [Fact]
     public void Compare_MismatchInvalidAndEmpty()
     {
-        var actual = new HashTriple(AbcSha256, AbcSha1, AbcMd5);
-        Assert.Equal(HashMatchState.Mismatch, HashDeskLogic.Compare(EmptySha256, actual).State);
-        Assert.Equal(HashMatchState.InvalidExpected, HashDeskLogic.Compare("not-a-hash", actual).State);
-        Assert.Equal(HashMatchState.NoExpected, HashDeskLogic.Compare("   ", actual).State);
-        Assert.Equal(HashMatchState.NoExpected, HashDeskLogic.Compare(null, actual).State);
+        Assert.Equal(HashMatchState.Mismatch, HashDeskLogic.Compare(EmptySha256, Abc).State);
+        Assert.Equal(HashMatchState.InvalidExpected, HashDeskLogic.Compare("not-a-hash", Abc).State);
+        Assert.Equal(HashMatchState.NoExpected, HashDeskLogic.Compare("   ", Abc).State);
+        Assert.Equal(HashMatchState.NoExpected, HashDeskLogic.Compare(null, Abc).State);
     }
 
     [Fact]
@@ -323,15 +319,15 @@ public sealed class HashDeskTests
     }
 
     [Theory]
-    [InlineData("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  setup.exe", AbcSha256, "setup.exe")]
-    [InlineData("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *setup.exe\n", AbcSha256, "setup.exe")]
+    [InlineData(AbcSha256 + "  setup.exe", AbcSha256, "setup.exe")]
+    [InlineData(AbcSha256 + " *setup.exe\n", AbcSha256, "setup.exe")]
     [InlineData("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", AbcSha256, null)]
-    [InlineData("# comment\r\n\r\n900150983cd24fb0d6963f7d28e17f72\tMy File.iso", AbcMd5, "My File.iso")]
-    [InlineData("setup.exe: a9993e364706816aba3e25717850c26c9cd0d89d", AbcSha1, "setup.exe")]
-    [InlineData("Shared file.bin: a9993e364706816aba3e25717850c26c9cd0d89d", AbcSha1, "Shared file.bin")]
-    [InlineData("SHA256 (setup.exe) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", AbcSha256, "setup.exe")]
+    [InlineData("# comment\r\n\r\n" + AbcMd5 + "\tMy File.iso", AbcMd5, "My File.iso")]
+    [InlineData("setup.exe: " + AbcSha1, AbcSha1, "setup.exe")]
+    [InlineData("Shared file.bin: " + AbcSha1, AbcSha1, "Shared file.bin")]
+    [InlineData("SHA256 (setup.exe) = " + AbcSha256, AbcSha256, "setup.exe")]
     [InlineData("SHA2-256(My File.txt)= " + AbcSha256, AbcSha256, "My File.txt")]
-    [InlineData("\uFEFFsha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", AbcSha256, null)]
+    [InlineData("\uFEFFsha256: " + AbcSha256, AbcSha256, null)]
     public void ParseChecksumFile_CommonFormats(string content, string digest, string? fileName)
     {
         var entry = HashDeskLogic.ParseChecksumFile(content);

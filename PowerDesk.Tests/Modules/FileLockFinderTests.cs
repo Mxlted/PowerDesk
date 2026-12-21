@@ -63,17 +63,11 @@ public sealed class FileLockFinderTests
         => Assert.Equal(expected, FileLockLogic.NormalizeProcessName(input));
 
     [Fact]
-    public void SameStartTime_EvenOneTickApart_IsFalse()
+    public void SameStartTime_RequiresAnExactMatch()
     {
         var t = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        Assert.True(FileLockLogic.SameStartTime(t, t.ToLocalTime()));
         Assert.False(FileLockLogic.SameStartTime(t, t.AddTicks(1)));
-    }
-
-    [Fact]
-    public void SameStartTime_OutsideTolerance_IsFalse()
-    {
-        var t = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
-        Assert.False(FileLockLogic.SameStartTime(t, t.AddSeconds(5)));
     }
 
     [Fact]
@@ -84,14 +78,6 @@ public sealed class FileLockFinderTests
         Assert.False(FileLockLogic.SameStartTime(t, null));
         Assert.False(FileLockLogic.SameStartTime(null, t));
         Assert.False(FileLockLogic.SameStartTime(DateTime.MinValue, DateTime.MinValue));
-    }
-
-    [Fact]
-    public void SameStartTime_ComparesAcrossKinds()
-    {
-        var utc = new DateTime(2026, 6, 1, 8, 30, 0, DateTimeKind.Utc);
-        var local = utc.ToLocalTime();
-        Assert.True(FileLockLogic.SameStartTime(utc, local));
     }
 
     [Fact]

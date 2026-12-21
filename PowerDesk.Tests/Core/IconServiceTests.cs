@@ -8,17 +8,11 @@ public sealed class IconServiceTests
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), name);
 
     [Fact]
-    public void NormalizeExePath_StripsQuotesAroundExecutable()
+    public void NormalizeExePath_RemovesArguments()
     {
         var exe = SystemExe("notepad.exe");
         Assert.Equal(exe, IconService.NormalizeExePath($"\"{exe}\" /A \"some file.txt\""));
-    }
-
-    [Fact]
-    public void NormalizeExePath_TakesHeadBeforeArgumentsWhenUnquoted()
-    {
-        var exe = SystemExe("notepad.exe");
-        Assert.Equal(exe, IconService.NormalizeExePath($"{exe} /A"));
+        Assert.Equal(exe, IconService.NormalizeExePath(exe + " /A"));
     }
 
     [Fact]
@@ -51,13 +45,5 @@ public sealed class IconServiceTests
     {
         var svc = new IconService(new NullLogger());
         Assert.Null(svc.GetIconForProcess(-1));
-    }
-
-    private sealed class NullLogger : PowerDesk.Core.Logging.ILogger
-    {
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
     }
 }

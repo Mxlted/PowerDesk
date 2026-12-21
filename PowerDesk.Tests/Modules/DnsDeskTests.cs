@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Permissions;
 using PowerDesk.Core.Services;
 using PowerDesk.Modules.DnsDesk.Models;
@@ -12,14 +11,6 @@ namespace PowerDesk.Tests.Modules;
 
 public sealed class DnsDeskTests
 {
-    private sealed class NullLogger : ILogger
-    {
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
-    }
-
     private static readonly IPAddress Global = IPAddress.Parse("2001:db8::10");
     private static readonly IPAddress UniqueLocal = IPAddress.Parse("fd12:3456::1");
     private static readonly IPAddress LinkLocal = IPAddress.Parse("fe80::1");
@@ -97,12 +88,7 @@ public sealed class DnsDeskTests
     [InlineData("", false)]
     [InlineData("not an ip", false)]
     public void TryParseAddress_Ipv4(string text, bool expected)
-    {
-        var ok = DnsLogic.TryParseAddress(text, AddressFamily.InterNetwork, out var address, out var error);
-        Assert.Equal(expected, ok);
-        if (ok) Assert.Equal(AddressFamily.InterNetwork, address!.AddressFamily);
-        else Assert.False(string.IsNullOrWhiteSpace(error));
-    }
+        => AssertAddress(text, AddressFamily.InterNetwork, expected);
 
     [Theory]
     [InlineData("2606:4700:4700::1111", true)]
@@ -116,10 +102,13 @@ public sealed class DnsDeskTests
     [InlineData("1.1.1.1", false)]
     [InlineData("", false)]
     public void TryParseAddress_Ipv6(string text, bool expected)
+        => AssertAddress(text, AddressFamily.InterNetworkV6, expected);
+
+    private static void AssertAddress(string text, AddressFamily family, bool expected)
     {
-        var ok = DnsLogic.TryParseAddress(text, AddressFamily.InterNetworkV6, out var address, out var error);
+        var ok = DnsLogic.TryParseAddress(text, family, out var address, out var error);
         Assert.Equal(expected, ok);
-        if (ok) Assert.Equal(AddressFamily.InterNetworkV6, address!.AddressFamily);
+        if (ok) Assert.Equal(family, address!.AddressFamily);
         else Assert.False(string.IsNullOrWhiteSpace(error));
     }
 
@@ -413,9 +402,9 @@ public sealed class DnsDeskTests
     }
 
     [Fact]
-    public void ViewModel_ApplyIsDisabledWithoutAnAdapter()
+    public async Task ViewModel_ApplyIsDisabledWithoutAnAdapter()
     {
-        var vm = new DnsDeskViewModel(new NullLogger(), new StatusService(), new RecentActionsService(), new PermissionService(), new ConfirmationService());
+        var vm = await new Fixture { Live = [] }.OpenAsync();
         Assert.Null(vm.SelectedAdapter);
         Assert.False(vm.ApplyProfileCommand.CanExecute(null));
         Assert.True(vm.FlushDnsCommand.CanExecute(null));
@@ -430,11 +419,12 @@ public sealed class DnsDeskTests
     [InlineData("not DNS", false, null)]
     [InlineData(",", true, null)]
     [InlineData(null, true, null)]
-    public void ParseManualServers_DistinguishesAutomaticFromUnreadable(string? text, bool ipv6, string? expected)
+    [InlineData(123, false, null)]
+    [InlineData(123, true, null)]
+    public void ParseManualServers_DistinguishesAutomaticFromUnreadable(object? value, bool ipv6, string? expected)
     {
         var family = ipv6 ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork;
-        Assert.Equal(expected, DnsLogic.ParseManualServers(text, family));
-        Assert.Null(DnsLogic.ParseManualServers(123, family));
+        Assert.Equal(expected, DnsLogic.ParseManualServers(value, family));
     }
 
     private static DnsServers Manual(string addresses) => new(addresses, addresses);

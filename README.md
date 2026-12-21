@@ -133,13 +133,13 @@ Set-Location PowerDesk
 dotnet run --project .\PowerDesk\PowerDesk.csproj
 ```
 
-The tests use temporary files and simulate Windows changes. Run them from a regular PowerShell window.
+Run the full test suite from PowerShell. It runs in the background at reduced priority, builds into a separate folder and saves logs in `TestResults`. Tests use temporary files and simulate Windows changes.
 
 ```powershell
-dotnet test .\PowerDesk.slnx -c Release
+.\test.ps1
 ```
 
-Run `.\build.ps1` to build, test and package the x64 executable. Add `-SkipTests` if you've already run the tests.
+Use `.\test.ps1 -Wait` to see results in the terminal and fail the command if a test fails. `.\build.ps1` waits for tests to pass before packaging the x64 executable. Add `-SkipTests` if you've already run the tests.
 
 The `build` folder contains `PowerDesk.exe`, this README, the license and `build-info.txt`. Compare the SHA-256 in `build-info.txt` with `Get-FileHash .\build\PowerDesk.exe -Algorithm SHA256`.
 

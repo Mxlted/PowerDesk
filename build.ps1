@@ -34,8 +34,7 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)." }
 
 if (-not $SkipTests) {
     Step 'Running tests'
-    dotnet test $solution -c Release -nologo -v q --no-build
-    if ($LASTEXITCODE -ne 0) { throw "Tests failed (exit $LASTEXITCODE)." }
+    & (Join-Path $root 'test.ps1') -NoBuild -Wait
 }
 
 Step "Publishing single-file $Runtime build to $OutputDir"

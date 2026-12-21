@@ -4,3 +4,5 @@ global using System.IO;
 global using System.Linq;
 global using System.Threading.Tasks;
 global using Xunit;
+
+[assembly: CollectionBehavior(MaxParallelThreads = 2)]

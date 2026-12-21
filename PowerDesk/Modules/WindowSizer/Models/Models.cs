@@ -42,7 +42,6 @@ public sealed partial class WindowInfo : ObservableObject
         {
             if (!Path.IsPathFullyQualified(Title)) return Title;
 
-            // Put the current folder first so a narrow column trims its parent first.
             var parts = Title.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
             return parts.Length < 2 ? Title : $"{parts[^1]} ‹ {parts[^2]}";
         }

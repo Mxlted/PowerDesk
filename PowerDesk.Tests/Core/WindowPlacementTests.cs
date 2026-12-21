@@ -12,23 +12,16 @@ public sealed class WindowPlacementTests
         new WindowPlacement { Left = l, Top = t, Width = w, Height = h }
             .IsUsable(ScreenLeft, ScreenTop, ScreenWidth, ScreenHeight, MinW, MinH);
 
-    [Fact]
-    public void FullyOnPrimaryMonitor_IsUsable() => Assert.True(Usable(100, 50, 1600, 900));
-
-    [Fact]
-    public void OnLeftMonitorWithNegativeCoordinates_IsUsable() => Assert.True(Usable(-1800, 40, 1500, 900));
-
-    [Fact]
-    public void EntirelyOffScreenRight_IsNotUsable() => Assert.False(Usable(4000, 0, 1600, 900));
-
-    [Fact]
-    public void EntirelyOffScreenAbove_IsNotUsable() => Assert.False(Usable(100, -2000, 1600, 900));
-
-    [Fact]
-    public void VisibleBodyWithUnreachableTitleBar_IsNotUsable() => Assert.False(Usable(100, -500, 1600, 900));
-
-    [Fact]
-    public void FrameSlightlyAboveScreenWithTitleBarVisible_IsUsable() => Assert.True(Usable(100, -8, 1600, 900));
+    [Theory]
+    [InlineData(100, 50, true)]
+    [InlineData(4000, 0, false)]
+    [InlineData(100, -2000, false)]
+    [InlineData(100, -500, false)]
+    [InlineData(100, -8, true)]
+    [InlineData(1920 - 200, 990, true)]
+    [InlineData(1920 - 40, 0, false)]
+    public void Placement_RequiresAReachableTitleBar(double left, double top, bool expected)
+        => Assert.Equal(expected, Usable(left, top, 1600, 900));
 
     [Fact]
     public void InfiniteDimensions_AreNotUsable()
@@ -36,12 +29,6 @@ public sealed class WindowPlacementTests
         Assert.False(Usable(0, 0, double.PositiveInfinity, 900));
         Assert.False(Usable(0, 0, 1600, double.PositiveInfinity));
     }
-
-    [Fact]
-    public void MostlyOffScreenButTitleBarVisible_IsUsable() => Assert.True(Usable(3840 - 1920 - 200, 990, 1600, 900));
-
-    [Fact]
-    public void OnlyTinySliverVisible_IsNotUsable() => Assert.False(Usable(1920 - 40, 0, 1600, 900));
 
     [Fact]
     public void SmallerThanMinimum_IsNotUsable()
@@ -60,8 +47,8 @@ public sealed class WindowPlacementTests
     [Fact]
     public void MonitorUnplugged_PlacementOnMissingMonitorIsRejected()
     {
-        // Same placement as the left-monitor test, but now only the primary monitor exists.
         var p = new WindowPlacement { Left = -1800, Top = 40, Width = 1500, Height = 900 };
+        Assert.True(p.IsUsable(ScreenLeft, ScreenTop, ScreenWidth, ScreenHeight, MinW, MinH));
         Assert.False(p.IsUsable(0, 0, 1920, 1080, MinW, MinH));
     }
 

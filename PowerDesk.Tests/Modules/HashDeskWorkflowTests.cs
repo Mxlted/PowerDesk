@@ -5,14 +5,12 @@ using PowerDesk.Core.Logging;
 using PowerDesk.Core.Services;
 using PowerDesk.Modules.HashDesk.Services;
 using PowerDesk.Modules.HashDesk.ViewModels;
+using static PowerDesk.Tests.Modules.HashSamples;
 
 namespace PowerDesk.Tests.Modules;
 
 public sealed class HashDeskWorkflowTests : IDisposable, ILogger
 {
-    private const string AbcSha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    private const string AbcSha1 = "a9993e364706816aba3e25717850c26c9cd0d89d";
-    private const string AbcMd5 = "900150983cd24fb0d6963f7d28e17f72";
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("PowerDeskHash-");
     private readonly StatusService _status = new();
     private readonly RecentActionsService _recent = new();

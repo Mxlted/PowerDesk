@@ -1,9 +1,6 @@
-using PowerDesk.Core.Logging;
-using PowerDesk.Core.Models;
 using PowerDesk.Core.Navigation;
 using PowerDesk.Core.Permissions;
 using PowerDesk.Core.Services;
-using PowerDesk.Core.Storage;
 
 namespace PowerDesk.Tests.Core;
 
@@ -147,69 +144,6 @@ public sealed class ServicesTests
         Assert.DoesNotContain(nav.Results, r => r.IsSelected);
     }
 
-    [Fact]
-    public async Task AppSettings_RoundTripsThroughStorageIncludingEnum()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
-        var file = Path.Combine(dir, "settings.json");
-        var storage = new JsonStorageService(new NullLogger());
-
-        var settings = new AppSettings
-        {
-            Theme = AppTheme.OledDark,
-            StartMinimized = true,
-            MinimizeToTrayOnClose = false,
-            GlobalHotkeysEnabled = false,
-            CompactSidebar = true,
-            LastPage = "HashDesk",
-        };
-        Assert.True(await storage.SaveAsync(file, settings));
-        var loaded = await storage.LoadAsync(file, () => new AppSettings());
-
-        Assert.Equal(AppTheme.OledDark, loaded.Theme);
-        Assert.True(loaded.StartMinimized);
-        Assert.False(loaded.MinimizeToTrayOnClose);
-        Assert.False(loaded.GlobalHotkeysEnabled);
-        Assert.True(loaded.CompactSidebar);
-        Assert.Equal("HashDesk", loaded.LastPage);
-        Directory.Delete(dir, recursive: true);
-    }
-
-    [Fact]
-    public async Task Storage_CorruptFile_FallsBackToTmpThenDefaults()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var file = Path.Combine(dir, "settings.json");
-        var storage = new JsonStorageService(new NullLogger());
-
-        await File.WriteAllTextAsync(file, "{ this is not json");
-        var loaded = await storage.LoadAsync(file, () => new AppSettings { LastPage = "fallback" });
-        Assert.Equal("fallback", loaded.LastPage);
-
-        await File.WriteAllTextAsync(file + ".tmp", "{\"lastPage\":\"from-tmp\"}");
-        loaded = await storage.LoadAsync(file, () => new AppSettings { LastPage = "fallback" });
-        Assert.Equal("from-tmp", loaded.LastPage);
-        Directory.Delete(dir, recursive: true);
-    }
-
-    [Fact]
-    public async Task Storage_SaveOverwritesExistingAtomically()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
-        var file = Path.Combine(dir, "settings.json");
-        var storage = new JsonStorageService(new NullLogger());
-
-        Assert.True(await storage.SaveAsync(file, new AppSettings { LastPage = "one" }));
-        Assert.True(await storage.SaveAsync(file, new AppSettings { LastPage = "two" }));
-        var loaded = await storage.LoadAsync(file, () => new AppSettings());
-
-        Assert.Equal("two", loaded.LastPage);
-        Assert.False(File.Exists(file + ".tmp"));
-        Assert.False(File.Exists(file + ".bak"));
-        Directory.Delete(dir, recursive: true);
-    }
-
     private sealed class FakeModule : IPowerDeskModule
     {
         public FakeModule(string id) => Id = id;
@@ -221,13 +155,5 @@ public sealed class ServicesTests
         public bool RequiresAdminForFullControl => false;
         public System.Windows.Controls.UserControl CreateView() => throw new NotSupportedException();
         public Task InitializeAsync() => Task.CompletedTask;
-    }
-
-    private sealed class NullLogger : ILogger
-    {
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
     }
 }

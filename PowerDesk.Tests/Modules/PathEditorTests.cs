@@ -1,4 +1,3 @@
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Permissions;
 using PowerDesk.Core.Services;
 using PowerDesk.Core.Storage;
@@ -10,20 +9,12 @@ namespace PowerDesk.Tests.Modules;
 
 public sealed class PathEditorTests : IDisposable
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"PowerDeskTests-{Guid.NewGuid():N}");
     private readonly StatusService _status = new();
 
     public void Dispose()
     {
         if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
-    }
-
-    private sealed class NullLogger : ILogger
-    {
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
     }
 
     private sealed class FakeConfirm : IConfirmationService
@@ -66,17 +57,18 @@ public sealed class PathEditorTests : IDisposable
         }
     }
 
-    private (PathEditorViewModel Vm, FakePathStore Store, FakeConfirm Confirm, string SettingsFile) CreateViewModel()
+    private (PathEditorViewModel Vm, FakePathStore Store, FakeConfirm Confirm, string SettingsFile) CreateViewModel(bool admin = false)
     {
         var file = Path.Combine(_dir, "settings.json");
         var store = new FakePathStore();
         var confirm = new FakeConfirm();
+        var log = new NullLogger();
         var vm = new PathEditorViewModel(
-            new NullLogger(),
-            new JsonStorageService(new NullLogger()),
+            log,
+            new JsonStorageService(log),
             _status,
             new RecentActionsService(),
-            new PermissionService(),
+            new PermissionService(() => admin),
             confirm,
             store,
             file);
@@ -166,21 +158,13 @@ public sealed class PathEditorTests : IDisposable
     [Fact]
     public void EntryExists_UsesExpandedQuotedPath()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            Assert.True(PathLogic.EntryExists(dir));
-            Assert.True(PathLogic.EntryExists($"\"{dir}\\\""));
-            Assert.True(PathLogic.EntryExists(@"%SystemRoot%"));
-            Assert.False(PathLogic.EntryExists(Path.Combine(dir, "missing")));
-            Assert.False(PathLogic.EntryExists(""));
-            Assert.False(PathLogic.EntryExists(null));
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
+        Directory.CreateDirectory(_dir);
+        Assert.True(PathLogic.EntryExists(_dir));
+        Assert.True(PathLogic.EntryExists($"\"{_dir}\\\""));
+        Assert.True(PathLogic.EntryExists(@"%SystemRoot%"));
+        Assert.False(PathLogic.EntryExists(Path.Combine(_dir, "missing")));
+        Assert.False(PathLogic.EntryExists(""));
+        Assert.False(PathLogic.EntryExists(null));
     }
 
     [Theory]
@@ -597,17 +581,19 @@ public sealed class PathEditorTests : IDisposable
         Assert.Empty(store.Writes);
     }
 
-    [Fact]
-    public void SwitchingScope_LoadsThatScopeAndConfirmsWhenDirty()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SwitchingScope_LoadsThatScopeAndConfirmsWhenDirty(bool admin)
     {
-        var (vm, _, confirm, _) = CreateViewModel();
+        var (vm, _, confirm, _) = CreateViewModel(admin);
         vm.LoadPathCommand.Execute(null);
         vm.SelectedScope = PathScope.Machine;
         Assert.Equal(0, confirm.Calls);
         Assert.Equal(3, vm.EntryCount);
         Assert.Equal(@"%SystemRoot%\system32", vm.Entries[0].Value);
-        Assert.Equal(new PermissionService().IsAdministrator, vm.SavePathCommand.CanExecute(null));
-        Assert.Equal(!new PermissionService().IsAdministrator, vm.ShowAdminHint);
+        Assert.Equal(admin, vm.SavePathCommand.CanExecute(null));
+        Assert.Equal(!admin, vm.ShowAdminHint);
 
         vm.NewEntry = @"C:\Extra";
         vm.AddEntryCommand.Execute(null);
@@ -637,27 +623,19 @@ public sealed class PathEditorTests : IDisposable
     public async Task ValidateEntries_MarksMissingFoldersOffTheUiThread()
     {
         var (vm, store, _, _) = CreateViewModel();
-        var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            store.Values[PathScope.User] = $"{dir};{Path.Combine(dir, "missing")}";
-            vm.LoadPathCommand.Execute(null);
+        Directory.CreateDirectory(_dir);
+        store.Values[PathScope.User] = $"{_dir};{Path.Combine(_dir, "missing")}";
+        vm.LoadPathCommand.Execute(null);
 
-            await vm.ValidateEntriesCommand.ExecuteAsync(null);
+        await vm.ValidateEntriesCommand.ExecuteAsync(null);
 
-            Assert.All(vm.Entries, e => Assert.True(e.IsValidated));
-            Assert.False(vm.Entries[0].IsMissing);
-            Assert.True(vm.Entries[1].IsMissing);
-            Assert.Equal("OK", vm.Entries[0].MissingLabel);
-            Assert.Equal("Missing", vm.Entries[1].MissingLabel);
-            Assert.Equal(1, vm.MissingCount);
-            Assert.False(vm.IsValidating);
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
+        Assert.All(vm.Entries, e => Assert.True(e.IsValidated));
+        Assert.False(vm.Entries[0].IsMissing);
+        Assert.True(vm.Entries[1].IsMissing);
+        Assert.Equal("OK", vm.Entries[0].MissingLabel);
+        Assert.Equal("Missing", vm.Entries[1].MissingLabel);
+        Assert.Equal(1, vm.MissingCount);
+        Assert.False(vm.IsValidating);
     }
 
     // ---------- drag-drop ----------
@@ -686,32 +664,24 @@ public sealed class PathEditorTests : IDisposable
     {
         var (vm, _, _, _) = CreateViewModel();
         vm.LoadPathCommand.Execute(null);
-        var dir = Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N"));
-        var sub = Path.Combine(dir, "sub");
+        var sub = Path.Combine(_dir, "sub");
         Directory.CreateDirectory(sub);
         var exe = Path.Combine(sub, "tool.exe");
         File.WriteAllText(exe, "x");
-        try
-        {
-            var added = vm.AddEntriesFromDrop(new[] { dir, exe, Path.Combine(dir, "missing") });
 
-            Assert.Equal(2, added);
-            Assert.Equal(4, vm.EntryCount);
-            Assert.Equal(dir, vm.Entries[2].Value);
-            Assert.Equal(sub, vm.Entries[3].Value);
-            Assert.Same(vm.Entries[3], vm.SelectedEntry);
-            Assert.True(vm.IsDirty);
-            Assert.True(vm.RemoveSelectedEntryCommand.CanExecute(null));
+        var added = vm.AddEntriesFromDrop(new[] { _dir, exe, Path.Combine(_dir, "missing") });
 
-            // A second drop of the same folder is appended but flagged as a duplicate.
-            Assert.Equal(1, vm.AddEntriesFromDrop(new[] { dir + "\\" }));
-            Assert.True(vm.Entries[4].IsDuplicate);
-            Assert.Equal(1, vm.DuplicateCount);
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
+        Assert.Equal(2, added);
+        Assert.Equal(4, vm.EntryCount);
+        Assert.Equal(_dir, vm.Entries[2].Value);
+        Assert.Equal(sub, vm.Entries[3].Value);
+        Assert.Same(vm.Entries[3], vm.SelectedEntry);
+        Assert.True(vm.IsDirty);
+        Assert.True(vm.RemoveSelectedEntryCommand.CanExecute(null));
+
+        Assert.Equal(1, vm.AddEntriesFromDrop(new[] { _dir + "\\" }));
+        Assert.True(vm.Entries[4].IsDuplicate);
+        Assert.Equal(1, vm.DuplicateCount);
     }
 
     [Fact]
@@ -719,7 +689,7 @@ public sealed class PathEditorTests : IDisposable
     {
         var (vm, _, _, _) = CreateViewModel();
         vm.LoadPathCommand.Execute(null);
-        Assert.Equal(0, vm.AddEntriesFromDrop(new[] { Path.Combine(Path.GetTempPath(), "PowerDeskTests", Guid.NewGuid().ToString("N")) }));
+        Assert.Equal(0, vm.AddEntriesFromDrop(new[] { Path.Combine(_dir, "missing") }));
         Assert.Equal(0, vm.AddEntriesFromDrop(null));
         Assert.Equal(2, vm.EntryCount);
         Assert.False(vm.IsDirty);

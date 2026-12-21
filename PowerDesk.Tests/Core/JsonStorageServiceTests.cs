@@ -1,4 +1,3 @@
-using PowerDesk.Core.Logging;
 using PowerDesk.Core.Models;
 using PowerDesk.Core.Storage;
 using PowerDesk.Modules.HostProfiles.Models;
@@ -17,14 +16,6 @@ public sealed class JsonStorageServiceTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private sealed class NullLogger : ILogger
-    {
-        public string LogFilePath => string.Empty;
-        public void Info(string message) { }
-        public void Warn(string message) { }
-        public void Error(string message, Exception? ex = null) { }
-    }
-
     private sealed class Sample
     {
         public string Name { get; set; } = string.Empty;
@@ -32,23 +23,39 @@ public sealed class JsonStorageServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveThenLoad_RoundTrips()
+    public async Task Save_ReplacesExistingSettingsAndRoundTripsUserPreferences()
     {
-        Assert.True(await _storage.SaveAsync(FilePath, new Sample { Name = "x", Count = 3 }));
-        var loaded = await _storage.LoadAsync(FilePath, () => new Sample());
+        Assert.True(await _storage.SaveAsync(FilePath, new AppSettings()));
+        var settings = new AppSettings
+        {
+            Theme = AppTheme.OledDark,
+            StartMinimized = true,
+            MinimizeToTrayOnClose = false,
+            GlobalHotkeysEnabled = false,
+            CompactSidebar = true,
+            LastPage = "HashDesk",
+        };
+        Assert.True(await _storage.SaveAsync(FilePath, settings));
+        var loaded = await _storage.LoadAsync(FilePath, () => new AppSettings());
 
-        Assert.Equal("x", loaded.Name);
-        Assert.Equal(3, loaded.Count);
+        Assert.Equal(AppTheme.OledDark, loaded.Theme);
+        Assert.True(loaded.StartMinimized);
+        Assert.False(loaded.MinimizeToTrayOnClose);
+        Assert.False(loaded.GlobalHotkeysEnabled);
+        Assert.True(loaded.CompactSidebar);
+        Assert.Equal("HashDesk", loaded.LastPage);
         Assert.False(File.Exists(FilePath + ".tmp"));
+        Assert.False(File.Exists(FilePath + ".bak"));
     }
 
     [Fact]
     public async Task Load_MissingFile_ReturnsFactoryValue()
     {
         var file = Path.Combine(_dir, "missing", "settings.json");
-        var loaded = await _storage.LoadAsync(file, () => new Sample { Name = "default" });
+        var loaded = await _storage.LoadAsync(file, () => new Sample { Name = "default", Count = 3 });
         Assert.Equal("default", loaded.Name);
         Assert.True(await _storage.SaveAsync(file, loaded));
+        Assert.Equal(3, (await _storage.LoadAsync(file, () => new Sample())).Count);
     }
 
     [Theory]
@@ -98,11 +105,18 @@ public sealed class JsonStorageServiceTests : IDisposable
     [InlineData(".bak", false)]
     public async Task Recovery_PromotesCopyAndRetainsDamagedOriginal(string suffix, bool damaged)
     {
-        if (damaged) await File.WriteAllTextAsync(FilePath, "broken");
+        if (damaged)
+        {
+            await File.WriteAllTextAsync(FilePath, "broken");
+            var fallback = await _storage.LoadAsync(FilePath, () => new Sample { Name = "fallback" });
+            Assert.Equal("fallback", fallback.Name);
+            Assert.Contains(FilePath, _storage.ReadOnlyPaths);
+        }
         await File.WriteAllTextAsync(FilePath + suffix, "{\"name\":\"intact\"}");
 
         var loaded = await _storage.LoadAsync(FilePath, () => new Sample());
         Assert.Equal("intact", loaded.Name);
+        Assert.Empty(_storage.ReadOnlyPaths);
         Assert.Contains("intact", await File.ReadAllTextAsync(FilePath));
         Assert.False(File.Exists(FilePath + suffix));
         var originals = Directory.GetFiles(_dir, "*.unreadable-*");

@@ -25,8 +25,4 @@
     <ProjectReference Include="..\PowerDesk\PowerDesk.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Using Include="Xunit" />
-  </ItemGroup>
-
 </Project>
