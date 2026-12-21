@@ -1,9 +1,9 @@
 using RoutedEventArgs = System.Windows.RoutedEventArgs;
-using Window = System.Windows.Window;
+using PowerDesk.Shared;
 
 namespace PowerDesk.Modules.ColorPicker.Views;
 
-public partial class ColorPickModeDialog : Window
+public partial class ColorPickModeDialog : DialogWindow
 {
     public bool MinimizePowerDesk { get; private set; }
 
@@ -22,10 +22,5 @@ public partial class ColorPickModeDialog : Window
     {
         MinimizePowerDesk = false;
         DialogResult = true;
-    }
-
-    private void Cancel_Click(object sender, RoutedEventArgs e)
-    {
-        DialogResult = false;
     }
 }

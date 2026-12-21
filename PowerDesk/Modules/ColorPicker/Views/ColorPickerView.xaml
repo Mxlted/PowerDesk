@@ -10,7 +10,7 @@
             <EventSetter Event="LostFocus" Handler="ColorInput_LostFocus"/>
         </Style>
     </UserControl.Resources>
-    <Grid Margin="32,24">
+    <Grid Margin="{StaticResource PageInset}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -18,42 +18,110 @@
 
         <DockPanel Grid.Row="0" LastChildFill="False">
             <StackPanel DockPanel.Dock="Left">
-                <TextBlock Style="{StaticResource TextDisplay}" Text="ColorPicker"/>
+                <TextBlock Style="{StaticResource TextDisplay}" Text="ColorPicker" AutomationProperties.HeadingLevel="Level1"/>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                           Text="Pick, sample, convert, and copy colors."/>
+                           Text="Sample a pixel or edit a color value. Press Enter to save it to recent colors."/>
             </StackPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="Dialog" Command="{Binding OpenColorDialogCommand}"
-                        ToolTip="Choose a color with the Windows color dialog"/>
+                <Button Content="Choose color…" Command="{Binding OpenColorDialogCommand}"
+                        ToolTip="Adjust hue, saturation and lightness or enter an exact color"/>
                 <Button Content="Pick screen" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}" Click="PickScreen_Click"
                         ToolTip="Sample any pixel on any monitor. Left-click samples, right-click or Esc cancels."/>
             </StackPanel>
         </DockPanel>
 
-        <Grid Grid.Row="1" Margin="0,18,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" MinWidth="220" MaxWidth="480"/>
-                <ColumnDefinition Width="3*"/>
-            </Grid.ColumnDefinitions>
-
-            <Grid Grid.Column="0">
+        <ScrollViewer Grid.Row="1" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" MinWidth="250" MaxWidth="520"/>
+                    <ColumnDefinition Width="3*" MaxWidth="700"/>
+                </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <Border Grid.Row="0" Background="{Binding SwatchBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                        BorderThickness="1" CornerRadius="8" MinHeight="220"
-                        ToolTip="{Binding CanonicalHex}"/>
+                <Border Background="{Binding SwatchBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1" CornerRadius="10" ToolTip="{Binding CanonicalHex}"/>
 
-                <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,0">
+                <Border Grid.Column="1" Style="{StaticResource Inspector}" Padding="20">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Sample under cursor" Command="{Binding SampleCursorPixelCommand}"
+                                    ToolTip="Read the pixel under the mouse pointer immediately."/>
+                            <TextBlock Text="Color values" Style="{StaticResource TextSubtitle}" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <TextBlock Text="HEX" Style="{StaticResource TextCaption}" Margin="0,14,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding Hex, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="HEX color" FontFamily="{StaticResource MonoFont}"
+                                     MaxLength="12" Style="{StaticResource ColorInput}"
+                                     ToolTip="Accepts #RGB, #RGBA, #RRGGBB, or #RRGGBBAA (alpha is ignored). Press Enter to normalize."/>
+                            <Button Grid.Column="1" Content="Copy" Margin="8,0,0,0" Command="{Binding CopyHexCommand}"
+                                    AutomationProperties.Name="Copy HEX" ToolTip="Copy the color as #rrggbb"/>
+                        </Grid>
+
+                        <UniformGrid Columns="3" Margin="0,14,0,4">
+                            <TextBlock Text="Red" Style="{StaticResource TextCaption}"/>
+                            <TextBlock Text="Green" Style="{StaticResource TextCaption}" Margin="3,0,0,0"/>
+                            <TextBlock Text="Blue" Style="{StaticResource TextCaption}" Margin="6,0,0,0"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="3">
+                            <TextBox Text="{Binding RedText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0" Style="{StaticResource ColorInput}"
+                                     ToolTip="Red (0-255)" AutomationProperties.Name="Red channel"/>
+                            <TextBox Text="{Binding GreenText, UpdateSourceTrigger=PropertyChanged}" Margin="3,0,3,0" Style="{StaticResource ColorInput}"
+                                     ToolTip="Green (0-255)" AutomationProperties.Name="Green channel"/>
+                            <TextBox Text="{Binding BlueText, UpdateSourceTrigger=PropertyChanged}" Margin="6,0,0,0" Style="{StaticResource ColorInput}"
+                                     ToolTip="Blue (0-255)" AutomationProperties.Name="Blue channel"/>
+                        </UniformGrid>
+
+                        <TextBlock Text="RGB" Style="{StaticResource TextCaption}" Margin="0,14,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding Rgb, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}"
+                                     Style="{StaticResource ColorInput}" AutomationProperties.Name="RGB color"
+                                     ToolTip="Enter rgb(r, g, b) with values from 0 to 255."/>
+                            <Button Grid.Column="1" Content="Copy" Margin="8,0,0,0" Command="{Binding CopyRgbCommand}"
+                                    AutomationProperties.Name="Copy RGB" ToolTip="Copy as rgb(r, g, b)"/>
+                        </Grid>
+
+                        <TextBlock Text="HSL" Style="{StaticResource TextCaption}" Margin="0,14,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding Hsl, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}"
+                                     Style="{StaticResource ColorInput}" AutomationProperties.Name="HSL color"
+                                     ToolTip="Enter hsl(h, s%, l%). Decimals keep the original RGB color when whole numbers would change it."/>
+                            <Button Grid.Column="1" Content="Copy" Margin="8,0,0,0" Command="{Binding CopyHslCommand}"
+                                    AutomationProperties.Name="Copy HSL" ToolTip="Copy as hsl(h, s%, l%)"/>
+                        </Grid>
+
+                        <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="6"
+                                Margin="0,12,0,0" Padding="10,6"
+                                Visibility="{Binding CanCopy, Converter={StaticResource InverseBoolToVis}}">
+                            <TextBlock Style="{StaticResource TextBody}" Text="{Binding InputError}" Foreground="{DynamicResource WarningBrush}"
+                                       AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ColorInputError"/>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Card}" Margin="0,16,0,0">
                     <StackPanel>
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource GhostButton}"
                                     Command="{Binding ClearHistoryCommand}"
                                     Visibility="{Binding HasHistory, Converter={StaticResource BoolToVis}}"
                                     ToolTip="Forget the recent colors"/>
-                            <TextBlock Text="Recent colors" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Recent colors" Style="{StaticResource TextSubtitle}" VerticalAlignment="Center"/>
                         </DockPanel>
                         <TextBlock Text="Sampled and picked colors will appear here."
                                    Style="{StaticResource TextCaption}" Margin="0,8,0,0"
@@ -82,76 +150,6 @@
                     </StackPanel>
                 </Border>
             </Grid>
-
-            <Border Grid.Column="1" Margin="24,0,0,0">
-                <StackPanel MaxWidth="520">
-                    <TextBlock Text="Values" Style="{StaticResource TextSubtitle}"/>
-
-                    <TextBlock Text="HEX" Style="{StaticResource TextCaption}" Margin="0,14,0,4"/>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBox Grid.Column="0" Text="{Binding Hex, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="HEX color" FontFamily="Consolas"
-                                 MaxLength="12" Style="{StaticResource ColorInput}"
-                                 ToolTip="Accepts #RGB, #RGBA, #RRGGBB, or #RRGGBBAA (alpha is ignored). Press Enter to normalize."/>
-                        <Button Grid.Column="1" Content="Copy" Margin="8,0,0,0" Command="{Binding CopyHexCommand}"
-                                AutomationProperties.Name="Copy HEX" ToolTip="Copy the color as #rrggbb"/>
-                    </Grid>
-
-                    <UniformGrid Columns="3" Margin="0,14,0,4">
-                        <TextBlock Text="Red" Style="{StaticResource TextCaption}"/>
-                        <TextBlock Text="Green" Style="{StaticResource TextCaption}" Margin="3,0,0,0"/>
-                        <TextBlock Text="Blue" Style="{StaticResource TextCaption}" Margin="6,0,0,0"/>
-                    </UniformGrid>
-                    <UniformGrid Columns="3">
-                        <TextBox Text="{Binding RedText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0" Style="{StaticResource ColorInput}"
-                                 ToolTip="Red (0-255)" AutomationProperties.Name="Red channel"/>
-                        <TextBox Text="{Binding GreenText, UpdateSourceTrigger=PropertyChanged}" Margin="3,0,3,0" Style="{StaticResource ColorInput}"
-                                 ToolTip="Green (0-255)" AutomationProperties.Name="Green channel"/>
-                        <TextBox Text="{Binding BlueText, UpdateSourceTrigger=PropertyChanged}" Margin="6,0,0,0" Style="{StaticResource ColorInput}"
-                                 ToolTip="Blue (0-255)" AutomationProperties.Name="Blue channel"/>
-                    </UniformGrid>
-
-                    <TextBlock Text="RGB" Style="{StaticResource TextCaption}" Margin="0,14,0,4"/>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBox Grid.Column="0" Text="{Binding Rgb, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
-                                 Style="{StaticResource ColorInput}" AutomationProperties.Name="RGB color"
-                                 ToolTip="Enter rgb(r, g, b) with values from 0 to 255."/>
-                        <Button Grid.Column="1" Content="Copy" Margin="8,0,0,0" Command="{Binding CopyRgbCommand}"
-                                AutomationProperties.Name="Copy RGB" ToolTip="Copy as rgb(r, g, b)"/>
-                    </Grid>
-
-                    <TextBlock Text="HSL" Style="{StaticResource TextCaption}" Margin="0,14,0,4"/>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBox Grid.Column="0" Text="{Binding Hsl, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
-                                 Style="{StaticResource ColorInput}" AutomationProperties.Name="HSL color"
-                                 ToolTip="Enter hsl(h, s%, l%). Decimals keep the original RGB color when whole numbers would change it."/>
-                        <Button Grid.Column="1" Content="Copy" Margin="8,0,0,0" Command="{Binding CopyHslCommand}"
-                                AutomationProperties.Name="Copy HSL" ToolTip="Copy as hsl(h, s%, l%)"/>
-                    </Grid>
-
-                    <Border BorderBrush="{DynamicResource WarningBrush}" BorderThickness="3,0,0,0"
-                            Margin="0,12,0,0" Padding="8,0,0,0"
-                            Visibility="{Binding CanCopy, Converter={StaticResource InverseBoolToVis}}">
-                        <TextBlock Style="{StaticResource TextBody}" Text="{Binding InputError}"
-                                   AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ColorInputError"/>
-                    </Border>
-
-                    <Button Content="Sample under cursor" Margin="0,18,0,0" HorizontalAlignment="Left"
-                            Command="{Binding SampleCursorPixelCommand}"
-                            ToolTip="Read the pixel currently under the mouse pointer without entering pick mode"/>
-                </StackPanel>
-            </Border>
-        </Grid>
+        </ScrollViewer>
     </Grid>
 </UserControl>

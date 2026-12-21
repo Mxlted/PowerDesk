@@ -4,85 +4,106 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{DynamicResource SurfaceBaseBrush}"
              Foreground="{DynamicResource TextPrimaryBrush}">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,24">
-        <StackPanel MaxWidth="780" HorizontalAlignment="Stretch">
+    <UserControl.Resources>
+        <Style x:Key="Preference" TargetType="CheckBox" BasedOn="{StaticResource ToggleSwitch}">
+            <Setter Property="MinHeight" Value="42"/>
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="{StaticResource PageInset}">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MaxWidth="580"/>
+                <ColumnDefinition Width="20"/>
+                <ColumnDefinition Width="*" MaxWidth="580"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Grid.ColumnSpan="3" Style="{StaticResource TextDisplay}" Text="Settings" AutomationProperties.HeadingLevel="Level1" Margin="0,0,0,18"/>
 
-            <TextBlock Style="{StaticResource TextDisplay}" Text="Settings"/>
-            <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,24"
-                       Text="Preferences that apply to PowerDesk and all installed tools."/>
+            <StackPanel Grid.Row="1">
+                <TextBlock Style="{StaticResource TextSubtitle}" Text="Preferences" Margin="0,0,0,10"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <ComboBox DockPanel.Dock="Right" x:Name="ThemeBox" Width="152" VerticalAlignment="Center"
+                                      AutomationProperties.Name="Theme" SelectionChanged="Theme_Changed">
+                                <ComboBoxItem Content="Dark" Tag="Dark"/>
+                                <ComboBoxItem Content="Light" Tag="Light"/>
+                                <ComboBoxItem Content="OLED Dark" Tag="OledDark"/>
+                            </ComboBox>
+                            <TextBlock Text="Theme" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <Separator/>
+                        <shared:RequestCheckBox x:Name="RunAtStartupBox" Style="{StaticResource Preference}"
+                                                Content="Run PowerDesk at Windows startup" ToolTip="Start PowerDesk when you sign in to this account."
+                                                AutomationProperties.Name="Run PowerDesk at Windows startup (HKCU)"
+                                                IsChecked="{Binding RunAtWindowsStartup, Mode=OneWay}" ToggleRequested="RunAtStartup_Requested"/>
+                        <CheckBox x:Name="StartMinimizedBox" Style="{StaticResource Preference}" Content="Start PowerDesk minimized"
+                                  Checked="Settings_Changed" Unchecked="Settings_Changed"/>
+                        <CheckBox x:Name="TrayOnCloseBox" Style="{StaticResource Preference}" Content="Minimize to tray on close"
+                                  Checked="Settings_Changed" Unchecked="Settings_Changed"/>
+                        <TextBlock x:Name="TrayWarning" Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"/>
+                        <Separator/>
+                        <CheckBox x:Name="GlobalHotkeysBox" Style="{StaticResource Preference}" Content="Enable global hotkeys"
+                                  Checked="GlobalHotkeys_Changed" Unchecked="GlobalHotkeys_Changed"/>
+                        <TextBlock Style="{StaticResource TextCaption}" TextWrapping="Wrap" Margin="0,0,0,4"
+                                   Text="Manage shortcuts and resolve conflicts in WindowSizer under Hotkeys."/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
 
-            <!-- Appearance -->
-            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Appearance"/>
-                    <Grid Margin="0,12,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="220"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="Theme"/>
-                            <TextBlock Text="Choose how PowerDesk looks." Style="{StaticResource TextCaption}"/>
+            <StackPanel Grid.Row="1" Grid.Column="2">
+                <TextBlock Style="{StaticResource TextSubtitle}" Text="Data and diagnostics" Margin="0,0,0,10"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Settings, presets and history" FontWeight="SemiBold"/>
+                        <TextBlock Style="{StaticResource TextCaption}" FontFamily="{StaticResource MonoFont}" Margin="0,4,0,10"
+                                   Text="%LocalAppData%\PowerDesk\"/>
+                        <Button Content="Open settings folder" HorizontalAlignment="Left" Click="OpenFolder_Click"/>
+                        <Separator Margin="0,14"/>
+                        <TextBlock Text="Log file" FontWeight="SemiBold"/>
+                        <TextBlock Style="{StaticResource TextCaption}" FontFamily="{StaticResource MonoFont}" Margin="0,4,0,10" TextWrapping="Wrap">
+                            <Run x:Name="LogPathRun"/>
+                        </TextBlock>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Open log file" Click="OpenLog_Click"/>
+                            <Button Content="Export logs" Click="ExportLogs_Click" Margin="8,0,0,0"/>
                         </StackPanel>
-                        <ComboBox Grid.Column="1" x:Name="ThemeBox" AutomationProperties.Name="Theme" SelectionChanged="Theme_Changed">
-                            <ComboBoxItem Content="Dark" Tag="Dark"/>
-                            <ComboBoxItem Content="Light" Tag="Light"/>
-                            <ComboBoxItem Content="OLED Dark" Tag="OledDark"/>
-                        </ComboBox>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <!-- Behavior -->
-            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Behavior"/>
-                    <CheckBox x:Name="StartMinimizedBox" Style="{StaticResource ToggleSwitch}"
-                              Content="Start PowerDesk minimized" Margin="0,14,0,0" Checked="Settings_Changed" Unchecked="Settings_Changed"/>
-                    <CheckBox x:Name="TrayOnCloseBox" Style="{StaticResource ToggleSwitch}"
-                              Content="Minimize to tray on close" Margin="0,10,0,0" Checked="Settings_Changed" Unchecked="Settings_Changed"/>
-                    <TextBlock x:Name="TrayWarning" Visibility="Collapsed" Margin="0,6,0,0" TextWrapping="Wrap"
-                               Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"/>
-                    <shared:RequestCheckBox x:Name="RunAtStartupBox" Style="{StaticResource ToggleSwitch}"
-                              Content="Run PowerDesk at Windows startup (HKCU)" Margin="0,10,0,0"
-                              IsChecked="{Binding RunAtWindowsStartup, Mode=OneWay}" ToggleRequested="RunAtStartup_Requested"/>
-                    <CheckBox x:Name="GlobalHotkeysBox" Style="{StaticResource ToggleSwitch}"
-                              Content="Enable global hotkeys" Margin="0,10,0,0"
-                              Checked="GlobalHotkeys_Changed" Unchecked="GlobalHotkeys_Changed"/>
-                </StackPanel>
-            </Border>
-
-            <!-- Data -->
-            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Data"/>
-                    <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                               Text="Settings, presets, and history live under %LocalAppData%\PowerDesk\."/>
-                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                        <Button Content="Open settings folder" Click="OpenFolder_Click"/>
-                        <Button Content="Export logs" Click="ExportLogs_Click" Margin="10,0,0,0"/>
-                        <Button Style="{StaticResource DangerButton}" Content="Reset all data" Click="ResetData_Click" Margin="10,0,0,0"/>
                     </StackPanel>
-                    <TextBlock x:Name="ResetWarning" Visibility="Collapsed" Margin="0,12,0,0" TextWrapping="Wrap"
-                               Foreground="{DynamicResource DangerBrush}" AutomationProperties.LiveSetting="Assertive"/>
-                </StackPanel>
-            </Border>
+                </Border>
+            </StackPanel>
 
-            <!-- Diagnostics -->
-            <Border Style="{StaticResource Card}">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Diagnostics"/>
-                    <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap">
-                        <Run Text="Log file: "/>
-                        <Run x:Name="LogPathRun" FontFamily="Consolas"/>
-                    </TextBlock>
-                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <Button Content="Open log file" Click="OpenLog_Click"/>
-                        <Button Content="Relaunch as administrator" Click="RelaunchAdmin_Click" Margin="10,0,0,0"/>
+            <StackPanel Grid.Row="2" Grid.ColumnSpan="3">
+                <TextBlock Style="{StaticResource TextSubtitle}" Text="Administration" Margin="0,18,0,10"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Relaunch as administrator" Click="RelaunchAdmin_Click" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Administrator access" FontWeight="SemiBold"/>
+                                <TextBlock Style="{StaticResource TextCaption}" TextWrapping="Wrap" Margin="0,3,0,0"
+                                           Text="Save your edits before restarting with permission to change system settings."/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Separator Margin="0,12"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource DangerButton}" Content="Reset all data" Click="ResetData_Click"
+                                    Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Reset PowerDesk" FontWeight="SemiBold"/>
+                                <TextBlock Style="{StaticResource TextCaption}" TextWrapping="Wrap" Margin="0,3,0,0"
+                                           Text="Permanently delete local settings, presets, history, backups and logs, and remove PowerDesk from Windows startup."/>
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock x:Name="ResetWarning" Visibility="Collapsed" Margin="0,12,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource DangerBrush}" AutomationProperties.LiveSetting="Assertive"/>
                     </StackPanel>
-                </StackPanel>
-            </Border>
-
-        </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>

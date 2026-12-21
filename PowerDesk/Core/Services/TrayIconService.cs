@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Windows;
 using PowerDesk.Core.Logging;
+using PowerDesk.Core.Theming;
 using Application = System.Windows.Application;
 using NotifyIcon = System.Windows.Forms.NotifyIcon;
 using ContextMenuStrip = System.Windows.Forms.ContextMenuStrip;
@@ -45,6 +46,7 @@ public sealed class TrayIconService : IDisposable
             // A single left click already shows the shell; DoubleClick would fire it a second time.
             _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowRequested?.Invoke(this, EventArgs.Empty); };
             _icon.ContextMenuStrip = BuildMenu(modules);
+            ApplyTheme();
             _icon.Visible = true;
         }
         catch (Exception ex)
@@ -58,6 +60,12 @@ public sealed class TrayIconService : IDisposable
     {
         try { _icon?.ShowBalloonTip(2500, title, text, System.Windows.Forms.ToolTipIcon.Info); }
         catch { }
+    }
+
+    internal void ApplyTheme()
+    {
+        if (_icon?.ContextMenuStrip is { } menu && Application.Current is { } app)
+            TrayMenuRenderer.Apply(menu, app.Resources);
     }
 
     private ContextMenuStrip BuildMenu(IReadOnlyList<(string Id, string DisplayName)> modules)

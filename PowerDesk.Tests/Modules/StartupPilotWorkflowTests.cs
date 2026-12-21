@@ -59,7 +59,7 @@ public sealed class StartupPilotWorkflowTests
         public Func<bool>? ReadRegistration;
         public Func<Task<bool>> SaveRegistration = () => Task.FromResult(true);
 
-        public bool Confirm(string message, string title, bool destructive = false)
+        public bool Confirm(string message, string title, string action, bool destructive = false)
         {
             Prompts.Add(title);
             DuringPrompt?.Invoke();

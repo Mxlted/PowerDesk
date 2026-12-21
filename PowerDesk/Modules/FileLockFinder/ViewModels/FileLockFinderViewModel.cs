@@ -361,7 +361,7 @@ public sealed partial class FileLockFinderViewModel : ObservableObject
         var risk = selected.IsCriticalSystemProcess ? ProcessRisk.Critical : ProcessRisk.None;
         var title = risk == ProcessRisk.Critical ? "Stop a Windows system process?" : "Stop locking process";
         var message = FileLockLogic.BuildStopConfirmation(selected, risk, path);
-        var confirmed = _confirm.Confirm(message, title, destructive: true);
+        var confirmed = _confirm.Confirm(message, title, "Stop process", destructive: true);
 
         // Modal dialogs can pump dispatcher work. The selection must still be the reviewed row.
         if (!CanStop || selected != SelectedProcess || path != TargetPath.Trim()) return;

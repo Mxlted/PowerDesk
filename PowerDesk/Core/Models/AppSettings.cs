@@ -9,6 +9,14 @@ public sealed class AppSettings : ObservableObject
     public AppTheme Theme { get; set; } = AppTheme.Dark;
     public bool StartMinimized { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
+
+    private bool _compactSidebar;
+    public bool CompactSidebar
+    {
+        get => _compactSidebar;
+        set => SetProperty(ref _compactSidebar, value);
+    }
+
     // StartupPilot can change this while the Settings page is cached.
     private bool _runAtWindowsStartup;
     public bool RunAtWindowsStartup

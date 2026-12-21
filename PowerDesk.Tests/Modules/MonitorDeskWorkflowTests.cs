@@ -83,7 +83,7 @@ public sealed class MonitorDeskWorkflowTests
             return vm;
         }
 
-        public bool Confirm(string message, string title, bool destructive = false)
+        public bool Confirm(string message, string title, string action, bool destructive = false)
         {
             Prompts.Add(message);
             DuringPrompt?.Invoke();

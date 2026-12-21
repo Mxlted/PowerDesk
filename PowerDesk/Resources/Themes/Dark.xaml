@@ -2,32 +2,39 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Surfaces -->
-    <Color x:Key="SurfaceBaseColor">#1B1B1F</Color>
-    <Color x:Key="SurfaceColor">#202024</Color>
-    <Color x:Key="SurfaceAltColor">#26262B</Color>
-    <Color x:Key="SurfaceRaisedColor">#2C2C32</Color>
-    <Color x:Key="SurfaceHoverColor">#33333A</Color>
-    <Color x:Key="SurfaceActiveColor">#3C3C44</Color>
-    <Color x:Key="DividerColor">#2E2E34</Color>
-    <Color x:Key="BorderColor">#3A3A42</Color>
+    <Color x:Key="SurfaceBaseColor">#13171F</Color>
+    <Color x:Key="SurfaceColor">#1B202B</Color>
+    <Color x:Key="SurfaceAltColor">#222937</Color>
+    <Color x:Key="SurfaceRaisedColor">#283141</Color>
+    <Color x:Key="SurfaceHoverColor">#2A3344</Color>
+    <Color x:Key="SurfaceActiveColor">#333D50</Color>
+    <Color x:Key="DividerColor">#2D3646</Color>
+    <Color x:Key="BorderColor">#3A455B</Color>
 
     <!-- Text -->
-    <Color x:Key="TextPrimaryColor">#F2F2F5</Color>
-    <Color x:Key="TextSecondaryColor">#A8A8B2</Color>
-    <Color x:Key="TextDisabledColor">#5C5C65</Color>
+    <Color x:Key="TextPrimaryColor">#F1F5FF</Color>
+    <Color x:Key="TextSecondaryColor">#B6C1D5</Color>
+    <Color x:Key="TextDisabledColor">#8895AB</Color>
 
     <!-- Accent -->
-    <Color x:Key="AccentColor">#75AAFF</Color>
-    <Color x:Key="AccentHoverColor">#96BEFF</Color>
-    <Color x:Key="AccentPressedColor">#5892EC</Color>
-    <Color x:Key="AccentSoftColor">#2A3A5A</Color>
-    <Color x:Key="OnAccentColor">#101622</Color>
+    <Color x:Key="AccentColor">#A6BFFF</Color>
+    <Color x:Key="AccentHoverColor">#BED0FF</Color>
+    <Color x:Key="AccentPressedColor">#8EACFF</Color>
+    <Color x:Key="AccentSoftColor">#273B60</Color>
+    <Color x:Key="OnAccentColor">#101C36</Color>
 
     <!-- Semantic -->
-    <Color x:Key="SuccessColor">#3CCB7F</Color>
-    <Color x:Key="WarningColor">#E0A93C</Color>
-    <Color x:Key="DangerColor">#FF858B</Color>
-    <Color x:Key="InfoColor">#75AAFF</Color>
+    <Color x:Key="SuccessColor">#69DEB3</Color>
+    <Color x:Key="WarningColor">#F4C576</Color>
+    <Color x:Key="DangerColor">#FF9C9E</Color>
+    <Color x:Key="InfoColor">#A6BFFF</Color>
+
+    <!-- Navigation and controls -->
+    <Color x:Key="SidebarColor">#181D27</Color>
+    <Color x:Key="FieldColor">#141A24</Color>
+    <Color x:Key="ControlBorderColor">#526079</Color>
+    <Color x:Key="DangerHoverColor">#FFADB2</Color>
+    <Color x:Key="DangerPressedColor">#FF878E</Color>
 
     <SolidColorBrush x:Key="SurfaceBaseBrush" Color="{StaticResource SurfaceBaseColor}"/>
     <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}"/>
@@ -53,4 +60,9 @@
     <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}"/>
     <SolidColorBrush x:Key="InfoBrush" Color="{StaticResource InfoColor}"/>
 
+    <SolidColorBrush x:Key="SidebarBrush" Color="{StaticResource SidebarColor}"/>
+    <SolidColorBrush x:Key="FieldBrush" Color="{StaticResource FieldColor}"/>
+    <SolidColorBrush x:Key="ControlBorderBrush" Color="{StaticResource ControlBorderColor}"/>
+    <SolidColorBrush x:Key="DangerHoverBrush" Color="{StaticResource DangerHoverColor}"/>
+    <SolidColorBrush x:Key="DangerPressedBrush" Color="{StaticResource DangerPressedColor}"/>
 </ResourceDictionary>

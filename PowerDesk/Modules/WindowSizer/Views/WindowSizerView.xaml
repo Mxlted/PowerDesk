@@ -8,7 +8,7 @@
     <UserControl.InputBindings>
         <KeyBinding Key="F5" Command="{Binding RefreshCommand}"/>
     </UserControl.InputBindings>
-    <Grid Margin="32,24">
+    <Grid Margin="{StaticResource PageInset}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -22,7 +22,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,12,0">
-                <TextBlock Style="{StaticResource TextDisplay}" Text="WindowSizer"/>
+                <TextBlock Style="{StaticResource TextDisplay}" Text="WindowSizer" AutomationProperties.HeadingLevel="Level1"/>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
                            Text="Sizes use the visible frame in physical pixels." TextWrapping="Wrap"/>
             </StackPanel>
@@ -30,13 +30,13 @@
                 <Border Style="{StaticResource Pill}" Margin="0,0,12,0"
                         ToolTip="Global hotkeys currently registered with Windows.">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Hotkeys: " Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>
-                        <TextBlock Text="{Binding HotkeyStatusText}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11"/>
+                        <TextBlock Text="Hotkeys: " Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                        <TextBlock Text="{Binding HotkeyStatusText}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12"/>
                     </StackPanel>
                 </Border>
                 <TextBlock Text="Auto-refresh" VerticalAlignment="Center"
                            Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0"/>
-                <ComboBox Width="110" SelectedValuePath="Tag" SelectedValue="{Binding AutoRefreshSeconds}"
+                <ComboBox Width="90" SelectedValuePath="Tag" SelectedValue="{Binding AutoRefreshSeconds}"
                           ToolTip="Refresh automatically while this page is visible. Opening the page always refreshes once."
                           AutomationProperties.Name="Auto-refresh interval">
                     <ComboBoxItem Content="Off"><ComboBoxItem.Tag><sys:Int32>0</sys:Int32></ComboBoxItem.Tag></ComboBoxItem>
@@ -45,13 +45,13 @@
                     <ComboBoxItem Content="5s"><ComboBoxItem.Tag><sys:Int32>5</sys:Int32></ComboBoxItem.Tag></ComboBoxItem>
                     <ComboBoxItem Content="10s"><ComboBoxItem.Tag><sys:Int32>10</sys:Int32></ComboBoxItem.Tag></ComboBoxItem>
                 </ComboBox>
-                <Button Content="Refresh" Margin="12,0,0,0" Command="{Binding RefreshCommand}"
+                <Button Content="Refresh" Style="{StaticResource PrimaryButton}" Margin="12,0,0,0" Command="{Binding RefreshCommand}"
                         ToolTip="Re-scan open windows now (F5)."/>
             </StackPanel>
         </Grid>
 
         <!-- Editor strip -->
-        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,16">
+        <Border Grid.Row="1" Style="{StaticResource SummaryBar}">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -68,10 +68,10 @@
                                    Text="{Binding SelectionHint}" AutomationProperties.LiveSetting="Polite"
                                    TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <Button Grid.Column="1" Content="Clear selection" Command="{Binding ClearSelectionCommand}"
+                    <Button Grid.Column="1" Style="{StaticResource GhostButton}" Content="Clear selection" Command="{Binding ClearSelectionCommand}"
                             VerticalAlignment="Top" ToolTip="Deselect the current window."/>
                 </Grid>
-                <Grid Grid.Row="1" Margin="0,14,0,0">
+                <Grid Grid.Row="1" Margin="0,8,0,0">
                     <Grid.InputBindings>
                         <KeyBinding Key="Return" Command="{Binding ApplyGeometryCommand}"/>
                     </Grid.InputBindings>
@@ -83,25 +83,25 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                        <TextBlock Text="X" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="X" Style="{StaticResource TextCaption}" Margin="0,0,0,4"/>
                         <TextBox Text="{Binding EditX, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditGeometry}"
                                  AutomationProperties.Name="Window X"
                                  ToolTip="Left edge of the visible frame, in physical pixels. Enter applies."/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Margin="0,0,12,0">
-                        <TextBlock Text="Y" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="Y" Style="{StaticResource TextCaption}" Margin="0,0,0,4"/>
                         <TextBox Text="{Binding EditY, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditGeometry}"
                                  AutomationProperties.Name="Window Y"
                                  ToolTip="Top edge of the visible frame, in physical pixels. Enter applies."/>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Margin="0,0,12,0">
-                        <TextBlock Text="Width" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="Width" Style="{StaticResource TextCaption}" Margin="0,0,0,4"/>
                         <TextBox Text="{Binding EditWidth, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditGeometry}"
                                  AutomationProperties.Name="Window Width"
                                  ToolTip="Visible width in physical pixels (minimum 50). Enter applies."/>
                     </StackPanel>
                     <StackPanel Grid.Column="3" Margin="0,0,12,0">
-                        <TextBlock Text="Height" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="Height" Style="{StaticResource TextCaption}" Margin="0,0,0,4"/>
                         <TextBox Text="{Binding EditHeight, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditGeometry}"
                                  AutomationProperties.Name="Window Height"
                                  ToolTip="Visible height in physical pixels (minimum 50). Enter applies."/>
@@ -121,7 +121,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Windows table -->
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" CornerRadius="4">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -131,21 +131,21 @@
                                  Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"/>
                     <DataGrid Grid.Row="1" ItemsSource="{Binding Windows}" SelectedItem="{Binding SelectedWindow}"
                               IsReadOnly="True" Margin="0" SelectionMode="Single" BorderThickness="0"
-                              AutomationProperties.Name="Open windows">
+                              FrozenColumnCount="2" AutomationProperties.Name="Open windows">
                         <DataGrid.InputBindings>
                             <KeyBinding Key="F5" Command="{Binding RefreshCommand}"/>
                             <KeyBinding Key="Escape" Command="{Binding ClearSelectionCommand}"/>
                         </DataGrid.InputBindings>
                         <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="" Width="Auto" MinWidth="44">
+                            <DataGridTemplateColumn Header="" Width="40" CanUserResize="False">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Image Source="{Binding Icon}" Width="16" Height="16"
-                                               Margin="10,0,0,0" SnapsToDevicePixels="True"/>
+                                               SnapsToDevicePixels="True"/>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*" MinWidth="120">
+                            <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*" MinWidth="130" MaxWidth="288">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -175,7 +175,7 @@
                                         <Border Style="{StaticResource Pill}"
                                                 Background="{DynamicResource AccentSoftBrush}"
                                                 Visibility="{Binding IsTopmost, Converter={StaticResource BoolToVis}}">
-                                            <TextBlock Text="Pinned" Foreground="{DynamicResource AccentBrush}" FontSize="11"/>
+                                            <TextBlock Text="Pinned" Foreground="{DynamicResource AccentBrush}" FontSize="12"/>
                                         </Border>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -201,14 +201,14 @@
             </Border>
 
             <!-- Side panel -->
-            <Border Grid.Column="1" Margin="16,0,0,0">
+            <Border Grid.Column="1" Style="{StaticResource Inspector}" Padding="10">
                 <TabControl>
                     <!-- Actions -->
                     <TabItem Header="Actions">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel Margin="0,12,0,0">
                                 <TextBlock Style="{StaticResource TextCaption}" TextWrapping="Wrap"
-                                           Text="All actions apply to the selected window and respect the monitor's taskbar area."/>
+                                           Text="Select a window to position it within the work area."/>
 
                                 <TextBlock Style="{StaticResource TextSubtitle}" Text="Snap" Margin="0,12,0,0"/>
                                 <UniformGrid Columns="2" Rows="2" Margin="0,10,0,0">
@@ -285,11 +285,11 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox Grid.Column="0" Margin="0,0,6,0" Text="{Binding NewPresetName, UpdateSourceTrigger=PropertyChanged}"
+                                    <TextBox Grid.Column="0" Margin="0,0,6,0" Tag="Name" Text="{Binding NewPresetName, UpdateSourceTrigger=PropertyChanged}"
                                              ToolTip="Optional name. Enter adds the preset." AutomationProperties.Name="Preset name"/>
-                                    <TextBox Grid.Column="1" Margin="0,0,6,0" Text="{Binding NewPresetWidth, UpdateSourceTrigger=PropertyChanged}"
+                                    <TextBox Grid.Column="1" Margin="0,0,6,0" Tag="Width" Text="{Binding NewPresetWidth, UpdateSourceTrigger=PropertyChanged}"
                                              ToolTip="Width in pixels." AutomationProperties.Name="Preset width"/>
-                                    <TextBox Grid.Column="2"                  Text="{Binding NewPresetHeight, UpdateSourceTrigger=PropertyChanged}"
+                                    <TextBox Grid.Column="2"                  Tag="Height" Text="{Binding NewPresetHeight, UpdateSourceTrigger=PropertyChanged}"
                                              ToolTip="Height in pixels." AutomationProperties.Name="Preset height"/>
                                 </Grid>
                                 <Button Content="Add preset" Margin="0,8,0,0" Command="{Binding AddSizePresetCommand}"/>
@@ -310,7 +310,7 @@
                                         <DataTemplate>
                                             <StackPanel>
                                                 <TextBlock Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding Summary, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"
+                                                <TextBlock Text="{Binding Summary, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"
                                                            TextTrimming="CharacterEllipsis"/>
                                             </StackPanel>
                                         </DataTemplate>
@@ -330,7 +330,7 @@
 
                                 <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,16"/>
                                 <TextBlock Text="Capture selected window" Style="{StaticResource TextCaption}"/>
-                                <TextBox Margin="0,6,0,0" Text="{Binding NewLayoutName, UpdateSourceTrigger=PropertyChanged}"
+                                <TextBox Margin="0,6,0,0" Tag="Layout name" Text="{Binding NewLayoutName, UpdateSourceTrigger=PropertyChanged}"
                                          IsEnabled="{Binding CanEditGeometry}"
                                          ToolTip="Optional layout name (defaults to the window title). Enter captures."
                                          AutomationProperties.Name="Layout name">
@@ -354,7 +354,7 @@
 
                                 <Border Style="{StaticResource Pill}" Margin="0,10,0,0" Background="{DynamicResource SurfaceAltBrush}"
                                         Visibility="{Binding HasHotkeyWarning, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding HotkeyWarning}" Foreground="{DynamicResource WarningBrush}" FontSize="11"
+                                    <TextBlock Text="{Binding HotkeyWarning}" Foreground="{DynamicResource WarningBrush}" FontSize="12"
                                                AutomationProperties.LiveSetting="Polite"
                                                TextWrapping="Wrap" MaxWidth="300"/>
                                 </Border>
@@ -370,8 +370,8 @@
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Grid.Column="0" Margin="0,0,8,0">
                                                     <TextBlock Text="{Binding ActionLabel, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding DisplayText, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>
-                                                    <TextBlock Text="{Binding RegistrationStatus}" FontSize="11" TextWrapping="Wrap" MaxWidth="212"
+                                                    <TextBlock Text="{Binding DisplayText, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                                                    <TextBlock Text="{Binding RegistrationStatus}" FontSize="12" TextWrapping="Wrap" MaxWidth="212"
                                                                HorizontalAlignment="Left" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                                 </StackPanel>
                                                 <shared:RequestCheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}"
@@ -399,7 +399,7 @@
                                 <TextBox x:Name="HotkeyRecorder" Margin="0,6,0,0"
                                          PreviewKeyDown="HotkeyRecorder_PreviewKeyDown"
                                          IsReadOnly="True"
-                                         FontFamily="Consolas"
+                                         FontFamily="{StaticResource MonoFont}"
                                          ToolTip="Click here, then press the combination. Esc clears."
                                          AutomationProperties.Name="Hotkey recorder"
                                          Text="{Binding RecorderText, RelativeSource={RelativeSource AncestorType=UserControl}}"/>

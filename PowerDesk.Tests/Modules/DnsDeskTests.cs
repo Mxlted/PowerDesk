@@ -331,7 +331,7 @@ public sealed class DnsDeskTests
         public Task WaitForExit = Task.CompletedTask;
         public TimeSpan? Timeout;
 
-        public bool Confirm(string message, string title, bool destructive = false)
+        public bool Confirm(string message, string title, string action, bool destructive = false)
         {
             Prompts.Add(message);
             DuringPrompt?.Invoke();

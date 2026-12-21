@@ -2,6 +2,9 @@ using System.Windows;
 using System.Windows.Media;
 using PowerDesk.Core.Models;
 using Button = System.Windows.Controls.Button;
+using ComboBox = System.Windows.Controls.ComboBox;
+using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
+using TextBox = System.Windows.Controls.TextBox;
 using Color = System.Windows.Media.Color;
 using TextBlock = System.Windows.Controls.TextBlock;
 
@@ -26,12 +29,12 @@ public sealed class ThemeContrastTests
         }
 
         foreach (var background in new[] { "SurfaceBase", "Surface", "SurfaceAlt", "SurfaceRaised",
-                                           "SurfaceHover", "SurfaceActive", "AccentSoft" })
+                                           "SurfaceHover", "SurfaceActive", "AccentSoft", "Sidebar", "Field" })
         {
             foreach (var label in new[] { "TextPrimary", "TextSecondary", "Accent", "Warning", "Danger", "Success", "Info" })
                 Check(label, background);
         }
-        foreach (var fill in new[] { "Accent", "AccentHover", "AccentPressed", "Danger" })
+        foreach (var fill in new[] { "Accent", "AccentHover", "AccentPressed", "Danger", "DangerHover", "DangerPressed" })
             Check("OnAccent", fill);
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
@@ -59,6 +62,107 @@ public sealed class ThemeContrastTests
                 Assert.NotNull(label);
                 Assert.Same(panel.FindResource("OnAccentBrush"), label.Foreground);
             }
+        }
+        return Task.CompletedTask;
+    }, timeoutSeconds: 10);
+
+    [Fact]
+    public Task ClosedDropdown_UsesTheThemeForTheSelectedValue() => WpfTest.RunAsync(() =>
+    {
+        var combo = new ComboBox();
+        combo.Resources.MergedDictionaries.Add(Load("Themes/Dark"));
+        combo.Resources.MergedDictionaries.Add(Load("Styles"));
+        combo.Style = (Style)combo.FindResource(typeof(ComboBox));
+        combo.Items.Add(new ComboBoxItem { Content = "All states" });
+        combo.SelectedIndex = 0;
+
+        foreach (var theme in Enum.GetValues<AppTheme>())
+        {
+            combo.Resources.MergedDictionaries[0] = Load($"Themes/{theme}");
+            combo.Measure(new System.Windows.Size(180, 40));
+            combo.Arrange(new Rect(0, 0, 180, 40));
+            var label = FindLabel(combo);
+            Assert.NotNull(label);
+            Assert.Equal("All states", label.Text);
+            Assert.Same(combo.FindResource("TextPrimaryBrush"), label.Foreground);
+        }
+        return Task.CompletedTask;
+    }, timeoutSeconds: 10);
+
+    [Fact]
+    public Task EmptyFieldHint_HidesForInputWithoutChangingTheRowHeight() => WpfTest.RunAsync(() =>
+    {
+        var field = new TextBox { Tag = "Folder path" };
+        field.Resources.MergedDictionaries.Add(Load("Themes/Light"));
+        field.Resources.MergedDictionaries.Add(Load("Styles"));
+        field.Style = (Style)field.FindResource(typeof(TextBox));
+        var available = new System.Windows.Size(260, 100);
+        field.Measure(available);
+        var height = field.DesiredSize.Height;
+        Assert.InRange(height, 28, 36);
+        var hint = Assert.IsType<TextBlock>(field.Template.FindName("Hint", field));
+        Assert.Equal("Folder path", hint.Text);
+        Assert.Equal(Visibility.Visible, hint.Visibility);
+        Assert.False(hint.IsHitTestVisible);
+
+        field.Text = @"C:\Tools";
+        field.Measure(available);
+        Assert.Equal(Visibility.Collapsed, hint.Visibility);
+        Assert.Equal(height, field.DesiredSize.Height);
+        field.Clear();
+        Assert.Equal(Visibility.Visible, hint.Visibility);
+        return Task.CompletedTask;
+    }, timeoutSeconds: 10);
+
+    [Theory]
+    [InlineData("Delete backup", true, "Cancel", "DangerBrush")]
+    [InlineData("Apply", false, "Apply", "AccentBrush")]
+    [InlineData(null, true, "OK", "AccentBrush")]
+    public Task Prompts_ChooseSafeDefaultsAndThemeActions(string? action, bool warning, string expectedDefault, string brush) =>
+        WpfTest.RunAsync(() =>
+        {
+            var dialog = new PowerDesk.Views.PromptDialog("Review the selected target.", "Review", action, warning);
+            try
+            {
+                dialog.Resources.MergedDictionaries.Add(Load("Themes/Dark"));
+                dialog.Resources.MergedDictionaries.Add(Load("Styles"));
+                var accept = dialog.AcceptAction;
+                var cancel = dialog.CancelAction;
+                var focused = System.Windows.Input.FocusManager.GetFocusedElement(dialog);
+                Assert.Same(accept.IsDefault ? accept : cancel, focused);
+                Assert.Equal(expectedDefault, ((Button)focused).Content);
+                Assert.NotEqual(accept.IsDefault, cancel.IsDefault);
+                Assert.Equal(action is null ? Visibility.Collapsed : Visibility.Visible, cancel.Visibility);
+                Assert.True(action is null ? accept.IsCancel : cancel.IsCancel);
+                Assert.Equal(action ?? "OK", accept.Content);
+                foreach (var theme in Enum.GetValues<AppTheme>())
+                {
+                    dialog.Resources.MergedDictionaries[0] = Load($"Themes/{theme}");
+                    Assert.Same(dialog.FindResource(brush), accept.Background);
+                }
+            }
+            finally { dialog.Close(); }
+            return Task.CompletedTask;
+        }, timeoutSeconds: 10);
+
+    [Fact]
+    public Task TrayMenuAndToolSubmenu_FollowThemeChanges() => WpfTest.RunAsync(() =>
+    {
+        using var menu = new System.Windows.Forms.ContextMenuStrip();
+        var tools = new System.Windows.Forms.ToolStripMenuItem("Open tool");
+        tools.DropDownItems.Add("ColorPicker");
+        menu.Items.Add(tools);
+        foreach (var theme in Enum.GetValues<AppTheme>())
+        {
+            var palette = Load($"Themes/{theme}");
+            PowerDesk.Core.Theming.TrayMenuRenderer.Apply(menu, palette);
+            var surface = (Color)palette["SurfaceRaisedColor"];
+            var label = (Color)palette["TextPrimaryColor"];
+            Assert.Equal(System.Drawing.Color.FromArgb(surface.R, surface.G, surface.B), menu.BackColor);
+            Assert.Equal(System.Drawing.Color.FromArgb(label.R, label.G, label.B), menu.ForeColor);
+            Assert.Equal(menu.BackColor, tools.DropDown.BackColor);
+            Assert.Equal(menu.ForeColor, tools.DropDown.ForeColor);
+            Assert.Same(menu.Renderer, tools.DropDown.Renderer);
         }
         return Task.CompletedTask;
     }, timeoutSeconds: 10);

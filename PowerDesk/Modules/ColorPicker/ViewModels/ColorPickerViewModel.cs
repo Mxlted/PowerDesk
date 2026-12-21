@@ -7,10 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using PowerDesk.Core.Logging;
 using PowerDesk.Core.Services;
 using PowerDesk.Modules.ColorPicker.Services;
-using ColorDialog = System.Windows.Forms.ColorDialog;
-using DialogResult = System.Windows.Forms.DialogResult;
-using DrawingColor = System.Drawing.Color;
-using IWin32Window = System.Windows.Forms.IWin32Window;
+using PowerDesk.Modules.ColorPicker.Views;
 using MediaColor = System.Windows.Media.Color;
 using SolidColorBrush = System.Windows.Media.SolidColorBrush;
 
@@ -167,18 +164,11 @@ public sealed partial class ColorPickerViewModel : ObservableObject
         _pendingSample?.Cancel();
         try
         {
-            using var dialog = new ColorDialog
+            var dialog = new ChooseColorDialog(SwatchBrush.Color);
+            if (dialog.ShowFor(System.Windows.Application.Current?.MainWindow))
             {
-                FullOpen = true,
-                AnyColor = true,
-                Color = DrawingColor.FromArgb(Red, Green, Blue),
-            };
-
-            var owner = TryGetShellOwner();
-            var result = owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
-            if (result == DialogResult.OK)
-            {
-                SetColor(dialog.Color.R, dialog.Color.G, dialog.Color.B);
+                var color = dialog.SelectedColor;
+                SetColor(color.R, color.G, color.B);
                 AddToHistory();
                 _status.Set($"Color set to {CanonicalHex}.", StatusKind.Success);
             }
@@ -321,26 +311,6 @@ public sealed partial class ColorPickerViewModel : ObservableObject
             _status.Set(message, StatusKind.Success);
         else
             _status.Set("Could not copy color (clipboard is busy). Try again.", StatusKind.Warning);
-    }
-
-    private static IWin32Window? TryGetShellOwner()
-    {
-        try
-        {
-            var window = System.Windows.Application.Current?.MainWindow;
-            if (window is null || !window.IsVisible) return null;
-            var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
-            return handle == IntPtr.Zero ? null : new HandleOwner(handle);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private sealed class HandleOwner(IntPtr handle) : IWin32Window
-    {
-        public IntPtr Handle { get; } = handle;
     }
 
     internal sealed class ScreenPickSession(ColorPickerViewModel picker, Func<Task> clearOverlay, Action finish)

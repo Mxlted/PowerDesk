@@ -21,9 +21,6 @@ using PowerDesk.Modules.PathEditor;
 using PowerDesk.Modules.StartupPilot;
 using PowerDesk.Modules.WindowSizer;
 using Application = System.Windows.Application;
-using MessageBox = System.Windows.MessageBox;
-using MessageBoxButton = System.Windows.MessageBoxButton;
-using MessageBoxImage = System.Windows.MessageBoxImage;
 
 namespace PowerDesk;
 
@@ -72,11 +69,11 @@ public partial class App : Application
         if (result != InstanceResult.Acquired)
         {
             if (result == InstanceResult.TimedOut)
-                MessageBox.Show("PowerDesk is still closing. Wait for it to exit, then open it again.",
-                    "Restart timed out", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ConfirmationService.Notify("PowerDesk is still closing. Wait for it to exit, then open it again.",
+                    "Restart timed out");
             else if (result == InstanceResult.Unavailable)
-                MessageBox.Show("PowerDesk could not open another window. Check for a running copy or tray icon.",
-                    "PowerDesk", MessageBoxButton.OK, MessageBoxImage.Information);
+                ConfirmationService.Notify("PowerDesk could not open another window. Check for a running copy or tray icon.",
+                    "PowerDesk", warning: false);
             Shutdown();
             return;
         }
@@ -108,8 +105,7 @@ public partial class App : Application
         {
             Logger.Error("PowerDesk startup failed", ex);
             if (_lifetime.IsStopping) return;
-            MessageBox.Show("PowerDesk could not start. Check the PowerDesk log for details.", "PowerDesk",
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            ConfirmationService.Notify("PowerDesk could not start. Check the PowerDesk log for details.", "Startup failed");
             await StopAsync();
             Shutdown(1);
         }
@@ -160,6 +156,7 @@ public partial class App : Application
 
         Navigation = new ToolNavigation(Modules.Modules);
         Tray = new TrayIconService(Logger);
+        ThemeService.ThemeChanged += (_, _) => Tray.ApplyTheme();
         Tray.Initialize(Modules.Modules.Select(m => (m.Id, m.DisplayName)).ToList());
         Shell = new MainWindow();
         Shell.Closed += async (_, _) =>

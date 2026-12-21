@@ -120,7 +120,7 @@ public sealed partial class PathEditorViewModel : ObservableObject
     {
         if (_loading || _suppressScopeHandler) return;
         var canSwitch = !IsSaving && (!IsDirty ||
-            _confirm.Confirm($"Discard unsaved changes to the {oldValue} PATH and switch to {newValue}?", "Switch scope", destructive: true));
+            _confirm.Confirm($"Discard unsaved changes to the {oldValue} PATH and switch to {newValue}?", "Switch scope", "Discard and switch", destructive: true));
         if (!canSwitch || !LoadPathCore())
         {
             // Revert after the binding finishes its own update, otherwise the ComboBox keeps the rejected value.
@@ -137,7 +137,7 @@ public sealed partial class PathEditorViewModel : ObservableObject
     private void LoadPath()
     {
         if (IsSaving) return;
-        if (IsDirty && !_confirm.Confirm($"Discard unsaved changes and reload the {SelectedScope} PATH?", "Reload PATH", destructive: true))
+        if (IsDirty && !_confirm.Confirm($"Discard unsaved changes and reload the {SelectedScope} PATH?", "Reload PATH", "Discard and reload", destructive: true))
             return;
         LoadPathCore();
     }
@@ -413,7 +413,7 @@ public sealed partial class PathEditorViewModel : ObservableObject
         var summary = count == 0
             ? $"Clear every entry from the {scope} PATH? Programs may stop working. PowerDesk will save a backup first."
             : $"Save {count} entries to the {scope} PATH? PowerDesk will save a backup first.";
-        if (!_confirm.Confirm(summary, "Save PATH", destructive: count == 0 || scope == PathScope.Machine))
+        if (!_confirm.Confirm(summary, "Save PATH", "Save PATH", destructive: count == 0 || scope == PathScope.Machine))
             return;
 
         var conflict = $"The {scope} PATH changed outside PowerDesk. Your edits are still here. Copy them before reloading.";
@@ -466,7 +466,7 @@ public sealed partial class PathEditorViewModel : ObservableObject
     private void RestoreBackup(PathBackup? backup)
     {
         if (backup is null || IsSaving) return;
-        if (IsDirty && !_confirm.Confirm("Discard unsaved changes and load this backup into the editor?", "Restore backup", destructive: true))
+        if (IsDirty && !_confirm.Confirm("Discard unsaved changes and load this backup into the editor?", "Restore backup", "Load backup", destructive: true))
             return;
         try
         {
@@ -497,7 +497,7 @@ public sealed partial class PathEditorViewModel : ObservableObject
     private async Task DeleteBackupAsync(PathBackup? backup)
     {
         if (backup is null || IsSaving || !Backups.Contains(backup)) return;
-        if (!_confirm.Confirm($"Delete the {backup.Scope} PATH backup from {backup.TimestampLabel}?", "Delete backup", destructive: true))
+        if (!_confirm.Confirm($"Delete the {backup.Scope} PATH backup from {backup.TimestampLabel}?", "Delete backup", "Delete backup", destructive: true))
             return;
         IsSaving = true;
         try

@@ -8,10 +8,6 @@ using PowerDesk.Core.Storage;
 using UserControl = System.Windows.Controls.UserControl;
 using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
 using SelectionChangedEventArgs = System.Windows.Controls.SelectionChangedEventArgs;
-using MessageBox = System.Windows.MessageBox;
-using MessageBoxButton = System.Windows.MessageBoxButton;
-using MessageBoxImage = System.Windows.MessageBoxImage;
-using MessageBoxResult = System.Windows.MessageBoxResult;
 
 namespace PowerDesk.Views;
 
@@ -201,13 +197,11 @@ public partial class SettingsPage : UserControl
     private void ResetData_Click(object sender, RoutedEventArgs e)
     {
         var app = App.Instance;
-        var owner = Window.GetWindow(this) ?? app.Shell!;
-        if (MessageBox.Show(owner,
+        if (!app.Confirm.Confirm(
             "This permanently deletes every file in the PowerDesk data folder, including settings, " +
             "presets, backups, history and logs. It also removes PowerDesk from Windows startup.\n\n" +
             "PowerDesk will restart with default settings. Continue?",
-            "Reset PowerDesk data", MessageBoxButton.OKCancel, MessageBoxImage.Warning,
-            MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            "Reset PowerDesk data", "Reset all data", destructive: true)) return;
 
         var result = RunAtStartupBox.IsEnabled
             ? app.ResetData()
@@ -222,11 +216,11 @@ public partial class SettingsPage : UserControl
         }
 
         if (result.State == ResetState.Incomplete)
-            MessageBox.Show(owner, result.Message + "\n\nPowerDesk will close to avoid restoring deleted data. " +
-                "Check the data folder before trying again.", "Reset incomplete", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ConfirmationService.Notify(result.Message + "\n\nPowerDesk will close to avoid restoring deleted data. " +
+                "Check the data folder before trying again.", "Reset incomplete");
         else if (app.RelaunchSelf(elevated: false) != RelaunchResult.Started)
-            MessageBox.Show(owner, "Local data was reset, but PowerDesk could not restart. " +
-                "Open PowerDesk again to load defaults.", "Restart required", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ConfirmationService.Notify("Local data was reset, but PowerDesk could not restart. " +
+                "Open PowerDesk again to load defaults.", "Restart required");
         app.Shell?.ForceClose();
     }
 

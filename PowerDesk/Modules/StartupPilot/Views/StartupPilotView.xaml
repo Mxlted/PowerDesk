@@ -6,13 +6,15 @@
              Background="{DynamicResource SurfaceBaseBrush}"
              Foreground="{DynamicResource TextPrimaryBrush}">
     <UserControl.Resources>
-        <Style x:Key="StatCard" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Margin" Value="0,0,6,10"/>
-            <Setter Property="Padding" Value="7,8"/>
-        </Style>
         <Style x:Key="StatLabel" TargetType="TextBlock" BasedOn="{StaticResource TextCaption}">
             <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="MinHeight" Value="32"/>
+        </Style>
+        <Style x:Key="ScanGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+            <Style.Triggers>
+                <Trigger Property="HasItems" Value="False">
+                    <Setter Property="HeadersVisibility" Value="None"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="ImpactLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
@@ -36,7 +38,7 @@
             <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
         </Style>
         <Style x:Key="MonoCell" TargetType="TextBlock" BasedOn="{StaticResource TrimCell}">
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
             <Setter Property="FontSize" Value="12"/>
         </Style>
     </UserControl.Resources>
@@ -44,7 +46,7 @@
     <UserControl.InputBindings>
         <KeyBinding Key="F5" Command="{Binding RescanCommand}"/>
     </UserControl.InputBindings>
-    <Grid Margin="32,24" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
+    <Grid Margin="{StaticResource PageInset}" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -58,17 +60,17 @@
                 <Button Content="Add to startup…" Margin="0,0,8,0" Command="{Binding AddStartupEntryCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                         ToolTip="Pick a program or shortcut to launch at sign-in. You can also drop files onto this page."/>
-                <Button Content="Rescan" Style="{StaticResource PrimaryButton}" Command="{Binding RescanCommand}"
-                        ToolTip="Scan registry Run keys, startup folders, scheduled tasks and services again (F5)."/>
-                <Button Content="Relaunch as administrator" Margin="8,0,0,0"
+                <Button Content="Relaunch as administrator" Margin="0,0,8,0"
                         Command="{Binding RelaunchAsAdminCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                         ToolTip="Restart PowerDesk elevated so machine-wide startup items can be changed."
                         Visibility="{Binding IsAdmin, Converter={StaticResource InverseBoolToVis}}"/>
+                <Button Content="Rescan" Style="{StaticResource PrimaryButton}" Command="{Binding RescanCommand}"
+                        ToolTip="Scan registry Run keys, startup folders, scheduled tasks and services again (F5)."/>
             </StackPanel>
             <StackPanel Margin="0,0,12,0">
                 <WrapPanel>
-                    <TextBlock Style="{StaticResource TextDisplay}" Text="StartupPilot"/>
+                    <TextBlock Style="{StaticResource TextDisplay}" Text="StartupPilot" AutomationProperties.HeadingLevel="Level1"/>
                     <TextBlock Style="{StaticResource TextCaption}" VerticalAlignment="Center" Margin="12,0,0,0"
                                Text="{Binding LastScan, StringFormat='Last full scan {0:HH:mm:ss}', TargetNullValue='No full scan yet'}"/>
                 </WrapPanel>
@@ -90,102 +92,101 @@
         </StackPanel>
 
         <!-- Stat row + filters -->
-        <Grid Grid.Row="2" Margin="0,12,0,16">
+        <Grid Grid.Row="2" Margin="0,14,0,10">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Stat strip -->
-            <UniformGrid Grid.Row="0" Rows="1" Margin="0,0,-6,0">
-                <Border Style="{StaticResource StatCard}">
-                    <StackPanel>
-                        <TextBlock Text="Startup entries" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding StartupEntryCount}" Style="{StaticResource TextTitle}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}">
-                    <StackPanel>
-                        <TextBlock Text="Enabled" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding EnabledCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource SuccessBrush}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}">
-                    <StackPanel>
-                        <TextBlock Text="Disabled" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding DisabledCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}"
-                        ToolTip="Entries whose target file no longer exists.">
-                    <StackPanel>
-                        <TextBlock Text="Orphaned" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding OrphanCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource WarningBrush}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}"
-                        ToolTip="Enabled entries whose executable is larger than 50 MB (a rough proxy for load cost).">
-                    <StackPanel>
-                        <TextBlock Text="High impact" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding HighImpactCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource DangerBrush}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}">
-                    <StackPanel>
-                        <TextBlock Text="Services" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding ServiceCount}" Style="{StaticResource TextTitle}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}">
-                    <StackPanel>
-                        <TextBlock Text="Automatic services" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding AutomaticServiceCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource SuccessBrush}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}">
-                    <StackPanel>
-                        <TextBlock Text="Manual services" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding ManualServiceCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource StatCard}">
-                    <StackPanel>
-                        <TextBlock Text="Disabled services" Style="{StaticResource StatLabel}"/>
-                        <TextBlock Text="{Binding DisabledServiceCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource WarningBrush}"/>
-                    </StackPanel>
-                </Border>
-            </UniformGrid>
-
-            <!-- Filter row -->
-            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="16,8">
-                <WrapPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,16,4">
-                        <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="Search by name, publisher, command line or service name."
-                                 AutomationProperties.Name="Search startup items"/>
-                        <CheckBox Content="Registry"       Margin="16,0,0,0" IsChecked="{Binding FilterRegistry}"       ToolTip="Show entries from the registry Run and RunOnce keys."/>
-                        <CheckBox Content="Startup folder" Margin="16,0,0,0" IsChecked="{Binding FilterStartupFolder}"  ToolTip="Show entries from the per-user and all-users Startup folders."/>
-                        <CheckBox Content="Tasks"          Margin="16,0,0,0" IsChecked="{Binding FilterTaskScheduler}"  ToolTip="Show scheduled tasks with a logon or boot trigger."/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,4">
-                        <ComboBox Width="120" SelectedValuePath="Tag" SelectedValue="{Binding StatusFilter}"
-                                  ToolTip="Filter by enabled/disabled state." AutomationProperties.Name="Status filter">
-                            <ComboBoxItem Content="All status"  Tag="{x:Static m:StartupStatusFilter.All}"/>
-                            <ComboBoxItem Content="Enabled"     Tag="{x:Static m:StartupStatusFilter.Enabled}"/>
-                            <ComboBoxItem Content="Disabled"    Tag="{x:Static m:StartupStatusFilter.Disabled}"/>
-                        </ComboBox>
-                        <ComboBox Width="120" Margin="8,0,0,0" SelectedValuePath="Tag" SelectedValue="{Binding ImpactFilter}"
-                                  ToolTip="Filter by estimated impact." AutomationProperties.Name="Impact filter">
-                            <ComboBoxItem Content="All impact" Tag="{x:Static m:StartupImpactFilter.All}"/>
-                            <ComboBoxItem Content="High"       Tag="{x:Static m:StartupImpactFilter.High}"/>
-                            <ComboBoxItem Content="Medium"     Tag="{x:Static m:StartupImpactFilter.Medium}"/>
-                            <ComboBoxItem Content="Low"        Tag="{x:Static m:StartupImpactFilter.Low}"/>
-                        </ComboBox>
-                        <CheckBox Content="Microsoft" Margin="16,0,0,0" IsChecked="{Binding ShowMicrosoft}"
-                                  ToolTip="Include Windows and Microsoft entries (triggers a rescan)."/>
-                    </StackPanel>
-                </WrapPanel>
+            <Border Style="{StaticResource SummaryBar}" Margin="0,0,0,8" Padding="14,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.25*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <UniformGrid Rows="1">
+                        <StackPanel>
+                            <TextBlock Text="Startup entries" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding StartupEntryCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="Enabled" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding EnabledCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="Disabled" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding DisabledCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                        <StackPanel ToolTip="Startup entries whose target file is missing.">
+                            <TextBlock Text="Orphaned" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding OrphanCount}" Style="{StaticResource TextSubtitle}" Foreground="{DynamicResource WarningBrush}"/>
+                        </StackPanel>
+                        <StackPanel ToolTip="Enabled entries with an executable larger than 50 MB. This is a rough estimate.">
+                            <TextBlock Text="High impact" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding HighImpactCount}" Style="{StaticResource TextSubtitle}" Foreground="{DynamicResource WarningBrush}"/>
+                        </StackPanel>
+                    </UniformGrid>
+                    <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerBrush}" Margin="0,0,16,0"/>
+                    <UniformGrid Grid.Column="2" Rows="1">
+                        <StackPanel>
+                            <TextBlock Text="Services" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding ServiceCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                        <StackPanel ToolTip="Automatic services">
+                            <TextBlock Text="Automatic" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding AutomaticServiceCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                        <StackPanel ToolTip="Manual services">
+                            <TextBlock Text="Manual" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding ManualServiceCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                        <StackPanel ToolTip="Disabled services">
+                            <TextBlock Text="Disabled" Style="{StaticResource StatLabel}"/>
+                            <TextBlock Text="{Binding DisabledServiceCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                    </UniformGrid>
+                </Grid>
             </Border>
+
+            <WrapPanel Grid.Row="1" Margin="0,4">
+                <TextBox Width="178" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         AutomationProperties.Name="{Binding Tag, RelativeSource={RelativeSource Self}}">
+                    <TextBox.Style>
+                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                            <Setter Property="Tag" Value="Search startup items"/>
+                            <Setter Property="ToolTip" Value="Search by name, publisher or command line."/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSelected, ElementName=ServicesTab}" Value="True">
+                                    <Setter Property="Tag" Value="Search services"/>
+                                    <Setter Property="ToolTip" Value="Search by display name, service name, publisher or command line."/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBox.Style>
+                </TextBox>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                            Visibility="{Binding IsSelected, ElementName=ServicesTab, Converter={StaticResource InverseBoolToVis}}">
+                    <CheckBox Content="Registry"       Margin="12,0,0,0" IsChecked="{Binding FilterRegistry}"       ToolTip="Show entries from the registry Run and RunOnce keys."/>
+                    <CheckBox Content="Startup folder" Margin="12,0,0,0" IsChecked="{Binding FilterStartupFolder}"  ToolTip="Show entries from the per-user and all-users Startup folders."/>
+                    <CheckBox Content="Tasks"          Margin="12,0,0,0" IsChecked="{Binding FilterTaskScheduler}"  ToolTip="Show scheduled tasks with a logon or boot trigger."/>
+                    <ComboBox Width="108" Margin="16,0,0,0" SelectedValuePath="Tag" SelectedValue="{Binding StatusFilter}"
+                              ToolTip="Filter by enabled/disabled state." AutomationProperties.Name="Status filter">
+                        <ComboBoxItem Content="All states"  Tag="{x:Static m:StartupStatusFilter.All}"/>
+                        <ComboBoxItem Content="Enabled"     Tag="{x:Static m:StartupStatusFilter.Enabled}"/>
+                        <ComboBoxItem Content="Disabled"    Tag="{x:Static m:StartupStatusFilter.Disabled}"/>
+                    </ComboBox>
+                    <ComboBox Width="108" Margin="8,0,0,0" SelectedValuePath="Tag" SelectedValue="{Binding ImpactFilter}"
+                              ToolTip="Filter by estimated impact." AutomationProperties.Name="Impact filter">
+                        <ComboBoxItem Content="All impact" Tag="{x:Static m:StartupImpactFilter.All}"/>
+                        <ComboBoxItem Content="High"       Tag="{x:Static m:StartupImpactFilter.High}"/>
+                        <ComboBoxItem Content="Medium"     Tag="{x:Static m:StartupImpactFilter.Medium}"/>
+                        <ComboBoxItem Content="Low"        Tag="{x:Static m:StartupImpactFilter.Low}"/>
+                    </ComboBox>
+                </StackPanel>
+                <CheckBox Content="Microsoft" Margin="12,0,0,0" VerticalAlignment="Center" IsChecked="{Binding ShowMicrosoft}"
+                          ToolTip="Include Windows and Microsoft entries and rescan."/>
+            </WrapPanel>
         </Grid>
 
         <TabControl Grid.Row="3" Padding="0" IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}">
@@ -196,9 +197,9 @@
                         <ColumnDefinition Width="380"/>
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+                    <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" CornerRadius="4">
                         <Grid>
-                            <DataGrid x:Name="ItemsGrid" AutomationProperties.Name="Startup entries"
+                            <DataGrid x:Name="ItemsGrid" Style="{StaticResource ScanGrid}" FrozenColumnCount="2" AutomationProperties.Name="Startup entries"
                                       ItemsSource="{Binding ItemsView}"
                                       SelectedItem="{Binding SelectedItem}"
                                       SelectionMode="Extended"
@@ -214,7 +215,15 @@
                                     </ContextMenu>
                                 </DataGrid.ContextMenu>
                                 <DataGrid.Columns>
-                                    <DataGridTemplateColumn Header="" Width="Auto" MinWidth="68">
+                                    <DataGridTemplateColumn Header="" Width="40" CanUserResize="False">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Image Source="{Binding Icon}" Width="16" Height="16"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Name"      Binding="{Binding Name}"          Width="*"   MinWidth="160" MaxWidth="260" ElementStyle="{StaticResource TrimCell}"/>
+                                    <DataGridTemplateColumn Header="" Width="62" CanUserResize="False">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <shared:RequestCheckBox IsChecked="{Binding Enabled, Mode=OneWay}"
@@ -235,15 +244,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="Status"    Binding="{Binding StatusLabel}"   Width="90" MinWidth="90"/>
-                                    <DataGridTemplateColumn Header="" Width="Auto" MinWidth="44">
-                                        <DataGridTemplateColumn.CellTemplate>
-                                            <DataTemplate>
-                                                <Image Source="{Binding Icon}" Width="16" Height="16" Margin="10,0,0,0"/>
-                                            </DataTemplate>
-                                        </DataGridTemplateColumn.CellTemplate>
-                                    </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="Name"      Binding="{Binding Name}"          Width="*"   MinWidth="120" ElementStyle="{StaticResource TrimCell}"/>
+                                    <DataGridTextColumn Header="Status"    Binding="{Binding StatusLabel}"   Width="84" MinWidth="84"/>
                                     <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}"     Width="160" MinWidth="120" ElementStyle="{StaticResource TrimCell}"/>
                                     <DataGridTextColumn Header="Source"    Binding="{Binding SourceLabel}"   Width="120" MinWidth="120"/>
                                     <DataGridTextColumn Header="Scope"     Binding="{Binding Scope}"         Width="140" MinWidth="90" ElementStyle="{StaticResource TrimCell}"/>
@@ -263,19 +264,19 @@
                                                     <Border Style="{StaticResource Pill}"
                                                             Background="{DynamicResource AccentSoftBrush}"
                                                             Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="Pinned" Foreground="{DynamicResource AccentBrush}" FontSize="11"/>
+                                                        <TextBlock Text="Pinned" Foreground="{DynamicResource AccentBrush}" FontSize="12"/>
                                                     </Border>
                                                     <Border Style="{StaticResource Pill}" Margin="6,0,0,0"
                                                             Background="{DynamicResource SurfaceActiveBrush}"
                                                             ToolTip="The target file could not be found."
                                                             Visibility="{Binding IsOrphaned, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="Orphan" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                                                        <TextBlock Text="Orphan" Foreground="{DynamicResource WarningBrush}" FontSize="12"/>
                                                     </Border>
                                                     <Border Style="{StaticResource Pill}" Margin="6,0,0,0"
                                                             Background="{DynamicResource SurfaceActiveBrush}"
                                                             ToolTip="Changing this entry requires running PowerDesk as administrator."
                                                             Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="Admin" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                                                        <TextBlock Text="Admin" Foreground="{DynamicResource WarningBrush}" FontSize="12"/>
                                                     </Border>
                                                 </StackPanel>
                                             </DataTemplate>
@@ -285,7 +286,7 @@
                             </DataGrid>
 
                             <!-- Empty state -->
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Margin="16"
                                         Visibility="{Binding ItemsView.IsEmpty, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="No startup entries to show" Style="{StaticResource TextSubtitle}"
                                            HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
@@ -295,7 +296,7 @@
                         </Grid>
                     </Border>
 
-                    <Border Grid.Column="1" Margin="16,0,0,0">
+                    <Border Grid.Column="1" Style="{StaticResource Inspector}">
                         <TabControl>
                             <TabItem Header="Details">
                                 <Grid Margin="0,12,0,0">
@@ -318,14 +319,14 @@
                                             <Border Style="{StaticResource Pill}" Margin="0,8,0,0"
                                                     Background="{DynamicResource SurfaceActiveBrush}"
                                                     Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}">
-                                                <TextBlock Text="Requires administrator to change" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                                                <TextBlock Text="Requires administrator to change" Foreground="{DynamicResource WarningBrush}" FontSize="12"/>
                                             </Border>
                                             <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,12"/>
                                             <StackPanel>
                                                 <TextBlock Text="Command line" Style="{StaticResource TextCaption}"/>
-                                                <TextBlock Text="{Binding CommandLine}" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"/>
+                                                <TextBlock Text="{Binding CommandLine}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
                                                 <TextBlock Text="Target" Style="{StaticResource TextCaption}" Margin="0,10,0,0"/>
-                                                <TextBlock Text="{Binding TargetPath}" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"/>
+                                                <TextBlock Text="{Binding TargetPath}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
                                                 <TextBlock Text="Description" Style="{StaticResource TextCaption}" Margin="0,10,0,0"/>
                                                 <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
                                                 <TextBlock Text="Scope" Style="{StaticResource TextCaption}" Margin="0,10,0,0"/>
@@ -357,7 +358,7 @@
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="*"/>
                                         </Grid.RowDefinitions>
-                                        <TextBox Grid.Row="0" Text="{Binding HistorySearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                        <TextBox Grid.Row="0" Tag="Search history" Text="{Binding HistorySearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
                                                  ToolTip="Filter history by item name or source." AutomationProperties.Name="Search history"/>
                                         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
                                             <Button Content="Undo last" Style="{StaticResource PrimaryButton}" Command="{Binding UndoLastCommand}"
@@ -408,16 +409,16 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="Services">
+            <TabItem x:Name="ServicesTab" Header="Services">
                 <Grid Margin="0,12,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="380"/>
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+                    <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" CornerRadius="4">
                         <Grid>
-                            <DataGrid x:Name="ServicesGrid" AutomationProperties.Name="Services"
+                            <DataGrid x:Name="ServicesGrid" Style="{StaticResource ScanGrid}" FrozenColumnCount="2" AutomationProperties.Name="Services"
                                       ItemsSource="{Binding ServicesView}"
                                       SelectedItem="{Binding SelectedService}"
                                       SelectionMode="Single"
@@ -436,15 +437,15 @@
                                     </ContextMenu>
                                 </DataGrid.ContextMenu>
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Startup type" Binding="{Binding StartupTypeLabel}" Width="110" MinWidth="110"/>
-                                    <DataGridTemplateColumn Header="" Width="Auto" MinWidth="44">
+                                    <DataGridTemplateColumn Header="" Width="40" CanUserResize="False">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <Image Source="{Binding Icon}" Width="16" Height="16" Margin="10,0,0,0"/>
+                                                <Image Source="{Binding Icon}" Width="16" Height="16"/>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="Name"         Binding="{Binding Name}"       Width="*"   MinWidth="140" ElementStyle="{StaticResource TrimCell}"/>
+                                    <DataGridTextColumn Header="Name"         Binding="{Binding Name}"       Width="*"   MinWidth="160" MaxWidth="260" ElementStyle="{StaticResource TrimCell}"/>
+                                    <DataGridTextColumn Header="Startup type" Binding="{Binding StartupTypeLabel}" Width="110" MinWidth="110"/>
                                     <DataGridTextColumn Header="Service name" Binding="{Binding Locator}"    Width="160" MinWidth="120" ElementStyle="{StaticResource TrimCell}"/>
                                     <DataGridTextColumn Header="Publisher"    Binding="{Binding Publisher}"  Width="160" MinWidth="120" ElementStyle="{StaticResource TrimCell}"/>
                                     <DataGridTextColumn Header="Target"       Binding="{Binding TargetPath}" Width="220" MinWidth="120" ElementStyle="{StaticResource MonoCell}"/>
@@ -454,7 +455,7 @@
                                                 <Border Style="{StaticResource Pill}"
                                                         Background="{DynamicResource AccentSoftBrush}"
                                                         Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="Pinned" Foreground="{DynamicResource AccentBrush}" FontSize="11"/>
+                                                    <TextBlock Text="Pinned" Foreground="{DynamicResource AccentBrush}" FontSize="12"/>
                                                 </Border>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
@@ -462,7 +463,7 @@
                                 </DataGrid.Columns>
                             </DataGrid>
 
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Margin="16"
                                         Visibility="{Binding ServicesView.IsEmpty, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="No services to show" Style="{StaticResource TextSubtitle}"
                                            HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
@@ -472,7 +473,7 @@
                         </Grid>
                     </Border>
 
-                    <Border Grid.Column="1" Margin="16,0,0,0">
+                    <Border Grid.Column="1" Style="{StaticResource Inspector}">
                         <Grid Margin="0,12,0,0">
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
                                         Visibility="{Binding SelectedService, Converter={StaticResource NullToVis}, ConverterParameter=invert}">
@@ -493,7 +494,7 @@
                                     <Border Style="{StaticResource Pill}" Margin="0,8,0,0"
                                             Background="{DynamicResource SurfaceActiveBrush}"
                                             Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="Requires administrator to change" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                                        <TextBlock Text="Requires administrator to change" Foreground="{DynamicResource WarningBrush}" FontSize="12"/>
                                     </Border>
                                     <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,12"/>
 
@@ -516,7 +517,7 @@
 
                                     <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,14"/>
                                     <TextBlock Text="Command line" Style="{StaticResource TextCaption}"/>
-                                    <TextBlock Text="{Binding CommandLine}" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"/>
+                                    <TextBlock Text="{Binding CommandLine}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
                                     <TextBlock Text="Description" Style="{StaticResource TextCaption}" Margin="0,10,0,0"/>
                                     <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
                                     <TextBlock Text="Publisher" Style="{StaticResource TextCaption}" Margin="0,10,0,0"/>

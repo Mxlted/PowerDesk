@@ -223,7 +223,7 @@ public sealed partial class DnsDeskViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            if (!_confirm.Confirm(plan.Confirmation, "Apply DNS profile", destructive: true))
+            if (!_confirm.Confirm(plan.Confirmation, "Apply DNS profile", "Apply DNS", destructive: true))
             {
                 _status.Set("DNS change cancelled.");
                 return;

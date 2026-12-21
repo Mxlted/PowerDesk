@@ -31,7 +31,7 @@ public sealed class PathEditorTests : IDisposable
         public bool Answer { get; set; } = true;
         public int Calls { get; private set; }
         public bool Destructive { get; private set; }
-        public bool Confirm(string message, string title, bool destructive = false)
+        public bool Confirm(string message, string title, string action, bool destructive = false)
         {
             Calls++;
             Destructive = destructive;

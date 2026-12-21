@@ -333,7 +333,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         preset ??= SelectedLayout;
         if (IsBusy || preset is null) return;
 
-        if (!Confirmation.Confirm($"Remove saved layout \"{preset.Name}\"?", "Remove layout", destructive: true))
+        if (!Confirmation.Confirm($"Remove saved layout \"{preset.Name}\"?", "Remove layout", "Remove layout", destructive: true))
             return;
 
         var index = LayoutPresets.IndexOf(preset);
@@ -497,7 +497,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            if (!Confirmation.Confirm($"{question}\n\n{plan.Preview}", title))
+            if (!Confirmation.Confirm($"{question}\n\n{plan.Preview}", title, restore ? "Restore layout" : "Apply"))
             {
                 _status.Set("Display change cancelled.");
                 return;

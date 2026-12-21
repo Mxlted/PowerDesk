@@ -68,7 +68,7 @@ internal static class ColorLogic
             && number >= 0 && number <= max;
     }
 
-    private static (int Red, int Green, int Blue) FromHsl(double hue, double sat, double light)
+    internal static (int Red, int Green, int Blue) FromHsl(double hue, double sat, double light)
     {
         light /= 100;
         var chroma = (1 - Math.Abs(2 * light - 1)) * sat / 100;
@@ -128,7 +128,7 @@ internal static class ColorLogic
         return (Round(hsl.Hue) % 360, Round(hsl.Saturation), Round(hsl.Lightness));
     }
 
-    private static (double Hue, double Saturation, double Lightness) HslValues(int r, int g, int b)
+    internal static (double Hue, double Saturation, double Lightness) HslValues(int r, int g, int b)
     {
         var rd = Clamp(r) / 255d;
         var gd = Clamp(g) / 255d;

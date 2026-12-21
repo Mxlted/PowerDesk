@@ -6,7 +6,8 @@
              Foreground="{DynamicResource TextPrimaryBrush}">
     <UserControl.Resources>
         <Style x:Key="EntryCellText" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+            <Setter Property="ToolTip" Value="{Binding Value}"/>
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
@@ -30,7 +31,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="32,24" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop"
+    <Grid Margin="{StaticResource PageInset}" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop"
           IsEnabled="{Binding IsSaving, Converter={StaticResource InverseBool}}" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -45,9 +46,9 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,16,0">
-                <TextBlock Style="{StaticResource TextDisplay}" Text="PathEditor"/>
+                <TextBlock Style="{StaticResource TextDisplay}" Text="PathEditor" AutomationProperties.HeadingLevel="Level1"/>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Text="Edit User or Machine PATH. Drop a folder or program here to add its folder."/>
+                           Text="Drop a folder or program to add its directory to PATH."/>
                 <WrapPanel Margin="0,8,0,0">
                     <Border Style="{StaticResource Pill}" Margin="0,0,6,0"
                             Visibility="{Binding ShowAdminHint, Converter={StaticResource BoolToVis}}">
@@ -61,7 +62,7 @@
                     </Border>
                 </WrapPanel>
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="Copy PATH" Command="{Binding CopyRawPathCommand}"
                         ToolTip="Copy the edited PATH string to the clipboard"/>
                 <Button Content="Relaunch as administrator" Margin="8,0,0,0"
@@ -75,47 +76,49 @@
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1" Margin="0,16,0,4">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <WrapPanel Grid.Column="0">
-                <Border Style="{StaticResource Card}" MinWidth="150" Margin="0,0,12,12">
-                    <StackPanel>
-                        <TextBlock Text="Entries" Style="{StaticResource TextCaption}"/>
-                        <TextBlock Text="{Binding EntryCount}" Style="{StaticResource TextTitle}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}" MinWidth="150" Margin="0,0,12,12">
-                    <StackPanel>
-                        <TextBlock Text="Missing" Style="{StaticResource TextCaption}"/>
-                        <TextBlock Text="{Binding MissingCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource WarningBrush}"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}" MinWidth="150" Margin="0,0,12,12">
-                    <StackPanel>
-                        <TextBlock Text="Duplicates" Style="{StaticResource TextCaption}"/>
-                        <TextBlock Text="{Binding DuplicateCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource DangerBrush}"/>
-                    </StackPanel>
-                </Border>
-            </WrapPanel>
-            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0,0,0,12" VerticalAlignment="Top">
-                <WrapPanel VerticalAlignment="Center">
-                    <TextBlock Text="Scope" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0"/>
-                    <ComboBox Width="140" SelectedValuePath="Tag" SelectedValue="{Binding SelectedScope}"
-                              AutomationProperties.Name="PATH scope"
-                              ToolTip="User PATH applies to your account; Machine PATH applies to everyone and needs administrator rights">
-                        <ComboBoxItem Content="User" Tag="{x:Static m:PathScope.User}"/>
-                        <ComboBoxItem Content="Machine" Tag="{x:Static m:PathScope.Machine}"/>
-                    </ComboBox>
-                    <Button Content="Validate" Margin="12,0,0,0" Command="{Binding ValidateEntriesCommand}"
-                            ToolTip="Check which folders exist and flag duplicate entries"/>
-                    <TextBlock Style="{StaticResource TextCaption}" VerticalAlignment="Center" Margin="12,0,0,0"
-                               Text="{Binding LastLoaded, StringFormat='Loaded {0:HH:mm:ss}', TargetNullValue='Not loaded'}"/>
+        <Border Grid.Row="1" Style="{StaticResource SummaryBar}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <WrapPanel Grid.Column="0">
+                    <Border Style="{StaticResource SummaryField}" MinWidth="104">
+                        <StackPanel>
+                            <TextBlock Text="Entries" Style="{StaticResource TextCaption}"/>
+                            <TextBlock Text="{Binding EntryCount}" Style="{StaticResource TextSubtitle}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SummaryField}" MinWidth="104">
+                        <StackPanel>
+                            <TextBlock Text="Missing" Style="{StaticResource TextCaption}"/>
+                            <TextBlock Text="{Binding MissingCount}" Style="{StaticResource TextSubtitle}" Foreground="{DynamicResource WarningBrush}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SummaryField}" MinWidth="104">
+                        <StackPanel>
+                            <TextBlock Text="Duplicates" Style="{StaticResource TextCaption}"/>
+                            <TextBlock Text="{Binding DuplicateCount}" Style="{StaticResource TextSubtitle}" Foreground="{DynamicResource DangerBrush}"/>
+                        </StackPanel>
+                    </Border>
                 </WrapPanel>
-            </Border>
-        </Grid>
+                <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <WrapPanel VerticalAlignment="Center">
+                        <TextBlock Text="Scope" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0"/>
+                        <ComboBox Width="120" SelectedValuePath="Tag" SelectedValue="{Binding SelectedScope}"
+                                  AutomationProperties.Name="PATH scope"
+                                  ToolTip="User PATH applies to your account; Machine PATH applies to everyone and needs administrator rights">
+                            <ComboBoxItem Content="User" Tag="{x:Static m:PathScope.User}"/>
+                            <ComboBoxItem Content="Machine" Tag="{x:Static m:PathScope.Machine}"/>
+                        </ComboBox>
+                        <Button Content="Validate" Margin="12,0,0,0" Command="{Binding ValidateEntriesCommand}"
+                                ToolTip="Check which folders exist and flag duplicate entries"/>
+                        <TextBlock Style="{StaticResource TextCaption}" VerticalAlignment="Center" Margin="12,0,0,0"
+                                   Text="{Binding LastLoaded, StringFormat='Loaded {0:HH:mm:ss}', TargetNullValue='Not loaded'}"/>
+                    </WrapPanel>
+                </Border>
+            </Grid>
+        </Border>
 
         <ProgressBar Grid.Row="2" IsIndeterminate="True" Height="3" Margin="0,0,0,12"
                      Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"/>
@@ -126,7 +129,7 @@
                 <ColumnDefinition Width="380"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" CornerRadius="4">
                 <Grid>
                     <DataGrid ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" IsReadOnly="True"
                               SelectionMode="Single" AutomationProperties.Name="PATH entries">
@@ -154,7 +157,7 @@
                 </Grid>
             </Border>
 
-            <Border Grid.Column="1" Margin="16,0,0,0">
+            <Border Grid.Column="1" Style="{StaticResource Inspector}">
                 <TabControl>
                     <TabItem Header="Edit">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -165,7 +168,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox Grid.Column="0" Text="{Binding NewEntry, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
+                                    <TextBox Grid.Column="0" Tag="Folder path" Text="{Binding NewEntry, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}"
                                              AutomationProperties.Name="New PATH folder"
                                              ToolTip="Type or paste a folder path (%VARS% are allowed) and press Enter">
                                         <TextBox.InputBindings>
@@ -186,7 +189,7 @@
                                            Margin="0,6,0,0" TextWrapping="Wrap"
                                            Visibility="{Binding SelectedEntry, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
                                 <StackPanel Visibility="{Binding SelectedEntry, Converter={StaticResource NullToVis}}">
-                                    <TextBox Text="{Binding SelectedEntry.Value, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
+                                    <TextBox Text="{Binding SelectedEntry.Value, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}"
                                              TextWrapping="Wrap" Margin="0,10,0,0"
                                              AutomationProperties.Name="Selected PATH entry"
                                              ToolTip="Edit the selected entry in place"/>
@@ -206,7 +209,7 @@
 
                     <TabItem Header="Raw">
                         <Border Style="{StaticResource Card}" Margin="0,12,0,0">
-                            <TextBox Text="{Binding RawPath, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas"
+                            <TextBox Text="{Binding RawPath, Mode=OneWay}" IsReadOnly="True" FontFamily="{StaticResource MonoFont}"
                                      TextWrapping="Wrap" AcceptsReturn="True"
                                      VerticalScrollBarVisibility="Auto"
                                      AutomationProperties.Name="Raw PATH value"

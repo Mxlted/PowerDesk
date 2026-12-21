@@ -17,6 +17,7 @@
         WindowStartupLocation="CenterScreen">
 
     <Window.InputBindings>
+        <KeyBinding Key="B" Modifiers="Control" Command="{Binding ToggleSidebarCommand}"/>
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding FocusSearchCommand}"/>
         <KeyBinding Key="D1" Modifiers="Control" Command="{Binding GoDashboardCommand}"/>
         <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding GoSettingsCommand}"/>
@@ -24,100 +25,143 @@
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="240"/>
+            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- Sidebar -->
-        <Border Grid.Column="0" Background="{DynamicResource SurfaceBrush}"
+        <Border Background="{DynamicResource SidebarBrush}"
                 BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
+            <Border.Resources>
+                <Style x:Key="NavLabel" TargetType="TextBlock">
+                    <Setter Property="Margin" Value="12,0,0,0"/>
+                    <Setter Property="FontSize" Value="14"/>
+                    <Setter Property="VerticalAlignment" Value="Center"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding DataContext.Settings.CompactSidebar, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+                <Style x:Key="NavGlyph" TargetType="Path">
+                    <Setter Property="Width" Value="16"/>
+                    <Setter Property="Height" Value="16"/>
+                    <Setter Property="Stretch" Value="Uniform"/>
+                    <Setter Property="VerticalAlignment" Value="Center"/>
+                    <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                </Style>
+                <Geometry x:Key="SearchIcon">M 11,6 A 5,5 0 1 0 1,6 A 5,5 0 1 0 11,6 M 9.6,9.6 L 14,14</Geometry>
+            </Border.Resources>
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Width" Value="224"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Settings.CompactSidebar}" Value="True">
+                            <Setter Property="Width" Value="64"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
             <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="62"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <!-- Brand -->
-                <Border Grid.Row="0" Padding="20,18,20,12">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Image Width="30" Height="30"
-                               Source="/Assets/Brand/PowerDesk.png"
-                               Stretch="Uniform"
-                               RenderOptions.BitmapScalingMode="HighQuality"
-                               AutomationProperties.Name="PowerDesk logo"/>
-                        <TextBlock Text="PowerDesk" Margin="10,0,0,0" VerticalAlignment="Center"
-                                   FontSize="16" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    </StackPanel>
-                </Border>
 
-                <!-- Search filter -->
-                <Border Grid.Row="1" Margin="12,4,12,8">
-                    <Grid>
-                        <TextBox x:Name="SearchBox" Padding="10,7,34,7" TextChanged="SearchBox_TextChanged"
+                <DockPanel Margin="12,0">
+                    <Button x:Name="SidebarToggle" DockPanel.Dock="Right" Width="32" Height="32" Padding="0"
+                            Command="{Binding ToggleSidebarCommand}" AutomationProperties.AcceleratorKey="Ctrl+B"
+                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                                <Setter Property="ToolTip" Value="Collapse sidebar (Ctrl+B)"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Settings.CompactSidebar}" Value="True">
+                                        <Setter Property="ToolTip" Value="Expand sidebar (Ctrl+B)"/>
+                                        <Setter Property="Margin" Value="0,0,3,0"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <Path Data="M 2,1 H 15 Q 16,1 16,2 V 13 Q 16,14 15,14 H 2 Q 1,14 1,13 V 2 Q 1,1 2,1 Z M 6,1 V 14"
+                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5"/>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" Margin="5,0,0,0"
+                                Visibility="{Binding Settings.CompactSidebar, Converter={StaticResource InverseBoolToVis}}">
+                        <Image Width="29" Height="29" Source="/Assets/Brand/PowerDesk.png"
+                               RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="PowerDesk logo"/>
+                        <TextBlock Text="PowerDesk" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="18" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <Grid Grid.Row="1" Margin="12,0,12,12">
+                    <Grid Visibility="{Binding Settings.CompactSidebar, Converter={StaticResource InverseBoolToVis}}">
+                        <TextBox x:Name="SearchBox" Padding="32,7,30,7" TextChanged="SearchBox_TextChanged"
                                  PreviewKeyDown="SearchBox_PreviewKeyDown"
-                                 AutomationProperties.Name="Search tools"
+                                 AutomationProperties.Name="Search tools" AutomationProperties.AcceleratorKey="Ctrl+F"
                                  AutomationProperties.LiveSetting="Polite"
                                  AutomationProperties.HelpText="Use Up and Down to choose a tool, Enter to open it and Escape to clear."
                                  ToolTip="Find a tool by name or action (Ctrl+F). Use ↑ and ↓ to choose, Enter to open, Esc to clear."/>
-                        <Button x:Name="ClearSearch" Content="×" FontSize="16" Padding="0" Width="28" Height="28"
-                                HorizontalAlignment="Right" Margin="0,0,4,0" Visibility="Collapsed"
-                                Style="{StaticResource GhostButton}" Click="ClearSearch_Click"
-                                AutomationProperties.Name="Clear search" ToolTip="Clear search (Esc)"/>
-                        <!-- Watermark sits in front of an empty TextBox and is hidden once the user types or focuses. -->
-                        <TextBlock x:Name="SearchPlaceholder"
-                                   Text="Search tools or actions…"
-                                   IsHitTestVisible="False"
-                                   Margin="14,0,0,0"
-                                   VerticalAlignment="Center"
-                                   HorizontalAlignment="Left"
-                                   Foreground="{DynamicResource TextSecondaryBrush}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
+                        <Path Data="{StaticResource SearchIcon}" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5"
+                              HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" IsHitTestVisible="False"/>
+                        <Grid Margin="33,0,10,0" IsHitTestVisible="False">
+                            <Grid.Style>
+                                <Style TargetType="Grid">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                     <Style.Triggers>
-                                        <MultiDataTrigger>
-                                            <MultiDataTrigger.Conditions>
-                                                <Condition Binding="{Binding Text, ElementName=SearchBox}" Value=""/>
-                                                <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=SearchBox}" Value="False"/>
-                                            </MultiDataTrigger.Conditions>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
                                             <Setter Property="Visibility" Value="Visible"/>
-                                        </MultiDataTrigger>
+                                        </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                            </Grid.Style>
+                            <TextBlock Text="Search tools" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <TextBlock Text="Ctrl+F" Style="{StaticResource Shortcut}"/>
+                        </Grid>
+                        <Button x:Name="ClearSearch" Padding="0" Width="26" Height="26"
+                                HorizontalAlignment="Right" Margin="0,0,4,0" Visibility="Collapsed"
+                                Style="{StaticResource GhostButton}" Click="ClearSearch_Click"
+                                AutomationProperties.Name="Clear search" ToolTip="Clear search (Esc)">
+                            <Path Data="M 1,1 L 11,11 M 11,1 L 1,11" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5"/>
+                        </Button>
                     </Grid>
-                </Border>
+                    <Button Command="{Binding FocusSearchCommand}" Style="{StaticResource GhostButton}" MinHeight="34"
+                            ToolTip="Search tools (Ctrl+F)" AutomationProperties.Name="Expand and search tools"
+                            Visibility="{Binding Settings.CompactSidebar, Converter={StaticResource BoolToVis}}">
+                        <Path Data="{StaticResource SearchIcon}" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5"/>
+                    </Button>
+                </Grid>
 
-                <!-- Main nav -->
                 <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel x:Name="NavStack">
                         <RadioButton x:Name="NavDashboard" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="Dashboard"
-                                     AutomationProperties.Name="Dashboard" ToolTip="Dashboard">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Width="16" Height="16" Stretch="Uniform"
-                                      Data="M 3,3 H 10 V 12 H 3 Z M 14,3 H 21 V 8 H 14 Z M 14,12 H 21 V 21 H 14 Z M 3,16 H 10 V 21 H 3 Z"
-                                      Fill="{DynamicResource TextSecondaryBrush}"/>
-                                <TextBlock Text="Dashboard" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
+                                     AutomationProperties.Name="Dashboard" ToolTip="Dashboard (Ctrl+1)">
+                            <DockPanel>
+                                <Path Style="{StaticResource NavGlyph}" Data="M 3,3 H 10 V 12 H 3 Z M 14,3 H 21 V 8 H 14 Z M 14,12 H 21 V 21 H 14 Z M 3,16 H 10 V 21 H 3 Z"/>
+                                <TextBlock Text="Dashboard" Style="{StaticResource NavLabel}"/>
+                                <TextBlock Text="Ctrl+1" Style="{StaticResource Shortcut}"
+                                           Visibility="{Binding Settings.CompactSidebar, Converter={StaticResource InverseBoolToVis}}"/>
+                            </DockPanel>
                         </RadioButton>
 
-                        <TextBlock Text="TOOLS" Margin="20,14,12,6" FontSize="10" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
-
+                        <TextBlock Text="Tools" Margin="22,12,12,4" Style="{StaticResource TextCaption}" FontWeight="SemiBold"
+                                   Visibility="{Binding Settings.CompactSidebar, Converter={StaticResource InverseBoolToVis}}"/>
                         <TextBlock x:Name="NoToolsFound" Text="No matching tools" Visibility="Collapsed"
-                                   AutomationProperties.LiveSetting="Polite" Margin="20,8"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                   AutomationProperties.LiveSetting="Polite" Margin="22,8" Foreground="{DynamicResource TextSecondaryBrush}"/>
                         <ItemsControl x:Name="ModuleNavList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <RadioButton Checked="Nav_Checked" Tag="{Binding Module.Id}"
                                                  IsChecked="{Binding IsSelected, Mode=OneWay}"
                                                  AutomationProperties.Name="{Binding Module.DisplayName}"
-                                                 AutomationProperties.ItemStatus="{Binding StartupNote}"
-                                                 ToolTip="{Binding ToolTip}">
+                                                 AutomationProperties.ItemStatus="{Binding StartupNote}">
+                                        <RadioButton.ToolTip>
+                                            <StackPanel MaxWidth="320">
+                                                <TextBlock Text="{Binding Module.DisplayName}" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding ToolTip}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                        </RadioButton.ToolTip>
                                         <RadioButton.Style>
                                             <Style TargetType="RadioButton" BasedOn="{StaticResource NavItem}">
                                                 <Style.Triggers>
@@ -127,15 +171,12 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </RadioButton.Style>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path Width="16" Height="16" Stretch="Uniform"
-                                                  Fill="{DynamicResource TextSecondaryBrush}"
-                                                  Data="{Binding Module.IconGeometry}"/>
-                                            <TextBlock Text="{Binding Module.DisplayName}" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                                            <TextBlock Text="!" Margin="8,0,0,0" FontWeight="Bold"
-                                                       Foreground="{DynamicResource WarningBrush}"
-                                                       Visibility="{Binding StartupNote, Converter={StaticResource NullToVis}}"/>
-                                        </StackPanel>
+                                        <DockPanel>
+                                            <Path Style="{StaticResource NavGlyph}" Data="{Binding Module.IconGeometry}"/>
+                                            <TextBlock Text="{Binding Module.DisplayName}" Style="{StaticResource NavLabel}"/>
+                                            <Ellipse Width="7" Height="7" Margin="-6,-16,-6,0" HorizontalAlignment="Right"
+                                                     Fill="{DynamicResource WarningBrush}" Visibility="{Binding StartupNote, Converter={StaticResource NullToVis}}"/>
+                                        </DockPanel>
                                     </RadioButton>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -143,25 +184,22 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- Bottom (Settings / About) -->
-                <StackPanel Grid.Row="3" Margin="0,0,0,12">
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="16,8"/>
+                <StackPanel Grid.Row="3" Margin="0,0,0,10">
+                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="16,6"/>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="Settings"
-                                 AutomationProperties.Name="Settings" ToolTip="PowerDesk settings">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Width="16" Height="16" Stretch="Uniform"
-                                  Data="M 12,8 a 4,4 0 1 0 0.001,0 z M 19.43,12.98 l 2.11,1.65 -2,3.46 -2.49,-1 a 7.7,7.7 0 0 1 -2.06,1.2 l -0.38,2.71 h -4 l -0.38,-2.71 a 7.7,7.7 0 0 1 -2.06,-1.2 l -2.49,1 -2,-3.46 2.11,-1.65 a 7.6,7.6 0 0 1 0,-2.38 L 3.68,8.95 5.68,5.49 8.17,6.5 a 7.7,7.7 0 0 1 2.06,-1.2 L 10.61,2.59 h 4 l 0.38,2.71 a 7.7,7.7 0 0 1 2.06,1.2 l 2.49,-1 2,3.46 -2.11,1.65 a 7.6,7.6 0 0 1 0,2.38 z"
-                                  Fill="{DynamicResource TextSecondaryBrush}"/>
-                            <TextBlock Text="Settings" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
+                                 AutomationProperties.Name="Settings" ToolTip="Settings (Ctrl+,)">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavGlyph}" Data="M 12,8 a 4,4 0 1 0 0.001,0 z M 19.43,12.98 l 2.11,1.65 -2,3.46 -2.49,-1 a 7.7,7.7 0 0 1 -2.06,1.2 l -0.38,2.71 h -4 l -0.38,-2.71 a 7.7,7.7 0 0 1 -2.06,-1.2 l -2.49,1 -2,-3.46 2.11,-1.65 a 7.6,7.6 0 0 1 0,-2.38 L 3.68,8.95 5.68,5.49 8.17,6.5 a 7.7,7.7 0 0 1 2.06,-1.2 L 10.61,2.59 h 4 l 0.38,2.71 a 7.7,7.7 0 0 1 2.06,1.2 l 2.49,-1 2,3.46 -2.11,1.65 a 7.6,7.6 0 0 1 0,2.38 z"/>
+                            <TextBlock Text="Settings" Style="{StaticResource NavLabel}"/>
+                            <TextBlock Text="Ctrl+," Style="{StaticResource Shortcut}"
+                                       Visibility="{Binding Settings.CompactSidebar, Converter={StaticResource InverseBoolToVis}}"/>
+                        </DockPanel>
                     </RadioButton>
                     <RadioButton x:Name="NavAbout" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="About"
                                  AutomationProperties.Name="About" ToolTip="About PowerDesk">
                         <StackPanel Orientation="Horizontal">
-                            <Path Width="16" Height="16" Stretch="Uniform"
-                                  Data="M 12,2 a 10,10 0 1 0 0,20 a 10,10 0 0 0 0,-20 z M 12,7 a 1.2,1.2 0 1 1 0,2.4 a 1.2,1.2 0 0 1 0,-2.4 z M 11,11 h 2 v 7 h -2 z"
-                                  Fill="{DynamicResource TextSecondaryBrush}"/>
-                            <TextBlock Text="About" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            <Path Style="{StaticResource NavGlyph}" Data="M 12,2 a 10,10 0 1 0 0,20 a 10,10 0 0 0 0,-20 z M 12,7 a 1.2,1.2 0 1 1 0,2.4 a 1.2,1.2 0 0 1 0,-2.4 z M 11,11 h 2 v 7 h -2 z"/>
+                            <TextBlock Text="About" Style="{StaticResource NavLabel}"/>
                         </StackPanel>
                     </RadioButton>
                 </StackPanel>
@@ -187,14 +225,14 @@
             <!-- Status bar -->
             <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0"
-                    Padding="16,8">
+                    Padding="24,7">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Ellipse Grid.Column="0" x:Name="StatusDot" Width="8" Height="8"
+                    <Ellipse Grid.Column="0" x:Name="StatusDot" Width="7" Height="7"
                              Fill="{DynamicResource InfoBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                     <TextBlock Grid.Column="1" x:Name="StatusText" VerticalAlignment="Center" Margin="0,0,8,0"
                                TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="54"

@@ -1,0 +1,139 @@
+<shared:DialogWindow x:Class="PowerDesk.Modules.ColorPicker.Views.ChooseColorDialog"
+                     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                     xmlns:shared="clr-namespace:PowerDesk.Shared"
+                     Title="Choose color" Width="644" FocusManager.FocusedElement="{Binding ElementName=Spectrum}">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="20"/>
+            <ColumnDefinition Width="210"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <Border BorderThickness="2" Padding="2" CornerRadius="9">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsKeyboardFocused, ElementName=Spectrum}" Value="True">
+                                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid x:Name="Spectrum" Height="196" Focusable="True" Cursor="Cross"
+                      AutomationProperties.Name="Saturation and lightness"
+                      AutomationProperties.HelpText="Left and right adjust saturation. Up and down adjust lightness. Hold Shift for larger steps."
+                      MouseLeftButtonDown="Spectrum_Down" MouseMove="Spectrum_Move" MouseLeftButtonUp="Spectrum_Up"
+                      SizeChanged="Spectrum_Resized" KeyDown="Spectrum_KeyDown">
+                    <!-- At 50% lightness the horizontal axis runs from neutral gray to pure hue. -->
+                    <Border CornerRadius="6">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Offset="0" Color="#808080"/>
+                                <GradientStop x:Name="HueStop" Offset="1" Color="Red"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <Border CornerRadius="6">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Offset="0" Color="White"/>
+                                <GradientStop Offset="0.5" Color="#00FFFFFF"/>
+                                <GradientStop Offset="0.5" Color="#00000000"/>
+                                <GradientStop Offset="1" Color="Black"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <Canvas IsHitTestVisible="False">
+                        <Grid x:Name="Marker" Width="16" Height="16">
+                            <Ellipse Stroke="#B0000000" StrokeThickness="4"/>
+                            <Ellipse Stroke="White" StrokeThickness="2" Margin="1"/>
+                        </Grid>
+                    </Canvas>
+                </Grid>
+            </Border>
+            <DockPanel Margin="4,12,4,2">
+                <TextBlock Text="Hue" Style="{StaticResource TextCaption}"/>
+                <TextBlock x:Name="HueValue" HorizontalAlignment="Right" Style="{StaticResource TextCaption}"/>
+            </DockPanel>
+            <Slider x:Name="Hue" Maximum="360" SmallChange="1" LargeChange="10"
+                    IsMoveToPointEnabled="True" AutomationProperties.Name="Hue in degrees" ValueChanged="Hue_Changed">
+                <Slider.Template>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid Height="24" Background="Transparent">
+                            <Border Height="12" Margin="9,0" CornerRadius="6">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#FF0000" Offset="0"/>
+                                        <GradientStop Color="#FFFF00" Offset="0.16667"/>
+                                        <GradientStop Color="#00FF00" Offset="0.33333"/>
+                                        <GradientStop Color="#00FFFF" Offset="0.5"/>
+                                        <GradientStop Color="#0000FF" Offset="0.66667"/>
+                                        <GradientStop Color="#FF00FF" Offset="0.83333"/>
+                                        <GradientStop Color="#FF0000" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                            <Track x:Name="PART_Track">
+                                <Track.Thumb>
+                                    <Thumb Width="18" Height="18" Focusable="False">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse Stroke="#303746" StrokeThickness="2" Fill="White"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                            <Border x:Name="FocusRing" IsHitTestVisible="False" CornerRadius="6" BorderThickness="1"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Slider.Template>
+            </Slider>
+        </StackPanel>
+
+        <StackPanel Grid.Column="2">
+            <UniformGrid Columns="2" Margin="0,0,0,6">
+                <TextBlock Text="Original" Style="{StaticResource TextCaption}"/>
+                <TextBlock Text="New" Style="{StaticResource TextCaption}"/>
+            </UniformGrid>
+            <UniformGrid Columns="2" Height="66">
+                <Border x:Name="Original" CornerRadius="6,0,0,6" BorderThickness="1,1,0,1" BorderBrush="{DynamicResource BorderBrush}"/>
+                <Border x:Name="Preview" CornerRadius="0,6,6,0" BorderThickness="0,1,1,1" BorderBrush="{DynamicResource BorderBrush}"/>
+            </UniformGrid>
+            <TextBlock Text="HEX" Style="{StaticResource TextCaption}" Margin="0,14,0,4"/>
+            <TextBox x:Name="HexInput" AutomationProperties.Name="New HEX color" TextChanged="Input_Changed"
+                     FontFamily="{StaticResource MonoFont}" MaxLength="10"/>
+            <UniformGrid Columns="3" Margin="0,14,0,4">
+                <TextBlock Text="Red" Style="{StaticResource TextCaption}"/>
+                <TextBlock Text="Green" Margin="3,0,0,0" Style="{StaticResource TextCaption}"/>
+                <TextBlock Text="Blue" Margin="6,0,0,0" Style="{StaticResource TextCaption}"/>
+            </UniformGrid>
+            <UniformGrid Columns="3">
+                <TextBox x:Name="RedInput" Margin="0,0,6,0" AutomationProperties.Name="New red" MaxLength="3" TextChanged="Input_Changed"/>
+                <TextBox x:Name="GreenInput" Margin="3,0,3,0" AutomationProperties.Name="New green" MaxLength="3" TextChanged="Input_Changed"/>
+                <TextBox x:Name="BlueInput" Margin="6,0,0,0" AutomationProperties.Name="New blue" MaxLength="3" TextChanged="Input_Changed"/>
+            </UniformGrid>
+            <TextBlock x:Name="ErrorText" Foreground="{DynamicResource WarningBrush}" Margin="0,8,0,0"
+                       Style="{StaticResource TextCaption}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+
+        <TextBlock Grid.Row="1" x:Name="ColorValues" Style="{StaticResource TextCaption}"
+                   Margin="4,20,0,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+        <StackPanel Grid.Row="1" Grid.Column="2" Style="{StaticResource DialogActions}">
+            <Button Content="Cancel" IsCancel="True" MinWidth="90"/>
+            <Button x:Name="UseColor" Content="Use color" Style="{StaticResource PrimaryButton}"
+                    MinWidth="98" IsDefault="True" Margin="8,0,0,0" Click="UseColor_Click"/>
+        </StackPanel>
+    </Grid>
+</shared:DialogWindow>

@@ -68,7 +68,7 @@ public sealed class FileLockFinderWorkflowTests
             return vm;
         }
 
-        public bool Confirm(string message, string title, bool destructive = false)
+        public bool Confirm(string message, string title, string action, bool destructive = false)
         {
             Assert.True(destructive);
             Prompts.Add(message);

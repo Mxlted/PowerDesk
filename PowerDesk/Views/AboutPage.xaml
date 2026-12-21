@@ -3,83 +3,76 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{DynamicResource SurfaceBaseBrush}"
              Foreground="{DynamicResource TextPrimaryBrush}">
-    <ScrollViewer Padding="32,24">
-        <StackPanel MaxWidth="780">
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,24">
-                <Image Width="64" Height="64"
-                       Source="/Assets/Brand/PowerDesk.png"
-                       Stretch="Uniform"
-                       RenderOptions.BitmapScalingMode="HighQuality"
-                       AutomationProperties.Name="PowerDesk logo"/>
-                <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Style="{StaticResource TextDisplay}" Text="About PowerDesk"/>
-                    <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                               Text="A modular, local-first PC tool hub for power users."/>
-                </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="{StaticResource PageInset}">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="340" MaxWidth="464"/>
+                <ColumnDefinition Width="20"/>
+                <ColumnDefinition Width="3*" MaxWidth="696"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Grid.ColumnSpan="3" Style="{StaticResource TextDisplay}" Text="About PowerDesk"
+                       AutomationProperties.HeadingLevel="Level1" Margin="0,0,0,18"/>
+            <StackPanel Grid.Row="1">
+                <TextBlock Style="{StaticResource TextSubtitle}" Text="Build" Margin="0,0,0,10"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <DockPanel>
+                            <Image Width="44" Height="44" Source="/Assets/Brand/PowerDesk.png" Margin="0,0,12,0"
+                                   RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="PowerDesk logo"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="PowerDesk" Style="{StaticResource TextTitle}"/>
+                                <TextBlock Style="{StaticResource TextCaption}">
+                                    <Run Text="Version "/><Run x:Name="VersionText"/>
+                                </TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock Text="Windows tools that work offline without an account or telemetry." Style="{StaticResource TextBody}" Margin="0,14,0,0"/>
+                        <Separator Margin="0,14"/>
+                        <TextBlock Text="Runtime" Style="{StaticResource TextCaption}"/>
+                        <TextBlock x:Name="RuntimeText" TextWrapping="Wrap" Margin="0,4,0,12"/>
+                        <Button Content="Copy diagnostics" Click="CopyDiagnostics_Click" HorizontalAlignment="Left"
+                                ToolTip="Copy the version, operating system, elevation, theme, tools and data path for a bug report."/>
+                    </StackPanel>
+                </Border>
+                <TextBlock Style="{StaticResource TextSubtitle}" Text="Project" Margin="0,18,0,10"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource TextBody}"
+                                   Text="PowerDesk is open source under the MIT License. It bundles CommunityToolkit.Mvvm (MIT) and TaskScheduler by David Hall (MIT)."/>
+                        <WrapPanel Margin="0,10,0,0">
+                            <Button Content="Project on GitHub" Click="OpenLink_Click" Tag="https://github.com/Mxlted/PowerDesk"
+                                    ToolTip="Open the PowerDesk repository in your browser." Margin="0,4,8,0"/>
+                            <Button Content="Report an issue" Click="OpenLink_Click" Tag="https://github.com/Mxlted/PowerDesk/issues"
+                                    ToolTip="Open the issue tracker in your browser." Margin="0,4,0,0"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
             </StackPanel>
 
-            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Build"/>
-                    <Grid Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="170"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Version"     Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="VersionText"/>
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Runtime"     Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
-                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="RuntimeText" Margin="0,6,0,0"/>
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Telemetry"   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="None. PowerDesk works offline." Margin="0,6,0,0"/>
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Accounts"    Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
-                        <TextBlock Grid.Row="3" Grid.Column="1" Text="No sign-in required." Margin="0,6,0,0"/>
-                    </Grid>
-                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                        <Button Content="Project on GitHub" Click="OpenLink_Click" Tag="https://github.com/Mxlted/PowerDesk"
-                                ToolTip="Opens https://github.com/Mxlted/PowerDesk in your browser."/>
-                        <Button Content="Report an issue" Click="OpenLink_Click" Tag="https://github.com/Mxlted/PowerDesk/issues" Margin="10,0,0,0"
-                                ToolTip="Opens the issue tracker in your browser."/>
-                        <Button Content="Copy diagnostics" Click="CopyDiagnostics_Click" Margin="10,0,0,0"
-                                ToolTip="Copies version, OS, and elevation details to the clipboard for bug reports."/>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource TextSubtitle}" Text="License"/>
-                    <TextBlock Style="{StaticResource TextCaption}" Margin="0,6,0,0" TextWrapping="Wrap"
-                               Text="PowerDesk is open source under the MIT License. It bundles CommunityToolkit.Mvvm (MIT) and TaskScheduler by David Hall (MIT)."/>
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource Card}">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource TextSubtitle}" Text="Installed tools"/>
-                    <ItemsControl x:Name="ModuleList" Margin="0,10,0,0">
+            <StackPanel Grid.Row="1" Grid.Column="2">
+                <TextBlock Style="{StaticResource TextSubtitle}" Text="Installed tools" Margin="0,0,0,10"/>
+                <Border Style="{StaticResource Card}" Padding="16,8">
+                    <ItemsControl x:Name="ModuleList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="180"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontWeight="SemiBold"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Description}"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                                </Grid>
+                                <DockPanel Margin="0,8">
+                                    <Path Data="{Binding IconGeometry}" Fill="{DynamicResource AccentBrush}" Stretch="Uniform"
+                                          Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Description}" Margin="0,2,0,0"
+                                                   Style="{StaticResource TextCaption}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </DockPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </StackPanel>
-            </Border>
-        </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>

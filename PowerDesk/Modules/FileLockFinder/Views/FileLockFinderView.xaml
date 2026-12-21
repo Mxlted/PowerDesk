@@ -6,24 +6,24 @@
     <UserControl.InputBindings>
         <KeyBinding Key="F5" Command="{Binding ScanCommand}"/>
     </UserControl.InputBindings>
-    <Grid Margin="32,24" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
+    <Grid Margin="{StaticResource PageInset}" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <DockPanel Grid.Row="0">
+        <DockPanel Grid.Row="0" LastChildFill="False">
             <StackPanel DockPanel.Dock="Left">
-                <TextBlock Style="{StaticResource TextDisplay}" Text="FileLockFinder"/>
+                <TextBlock Style="{StaticResource TextDisplay}" Text="FileLockFinder" AutomationProperties.HeadingLevel="Level1"/>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                           Text="Drop a file or folder to find its lock owners."/>
+                           Text="Find the processes using a file or folder."/>
             </StackPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Border Style="{StaticResource Pill}" Margin="0,0,12,0"
                         Visibility="{Binding IsAdmin, Converter={StaticResource InverseBoolToVis}}"
                         ToolTip="Without administrator rights some processes cannot be inspected or stopped.">
-                    <TextBlock Text="Administrator recommended" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                    <TextBlock Text="Administrator recommended" Foreground="{DynamicResource WarningBrush}" FontSize="12"/>
                 </Border>
                 <Button Content="Relaunch as administrator" Command="{Binding RelaunchAsAdminCommand}"
                         ToolTip="Restart PowerDesk elevated so protected processes can be stopped."
@@ -31,7 +31,7 @@
             </StackPanel>
         </DockPanel>
 
-        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,16">
+        <Border Grid.Row="1" Style="{StaticResource SummaryBar}">
             <Grid IsEnabled="{Binding IsStopping, Converter={StaticResource InverseBool}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -44,9 +44,9 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBox Grid.Row="0" Grid.Column="0" FontFamily="Consolas"
+                <TextBox Grid.Row="0" Grid.Column="0" FontFamily="{StaticResource MonoFont}"
                          AutomationProperties.Name="File or folder path"
-                         Text="{Binding TargetPath, UpdateSourceTrigger=PropertyChanged}"
+                         Tag="Enter a path or drop a file or folder" Text="{Binding TargetPath, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="Full path of the file or folder to inspect. Press Enter to scan.">
                     <TextBox.InputBindings>
                         <KeyBinding Key="Return" Command="{Binding ScanCommand}"/>
@@ -56,7 +56,7 @@
                         ToolTip="Pick a file to inspect"/>
                 <Button Grid.Row="0" Grid.Column="2" Content="Folder" Margin="8,0,0,0" Command="{Binding SelectFolderCommand}"
                         ToolTip="Check up to 512 files across 4,096 entries. Linked folders are skipped."/>
-                <Button Grid.Row="0" Grid.Column="3" Content="Scan" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}"
+                <Button Grid.Row="0" Grid.Column="3" Content="Scan" MinWidth="84" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}"
                         Visibility="{Binding CanCancelScan, Converter={StaticResource InverseBoolToVis}}"
                         Command="{Binding ScanCommand}" ToolTip="Ask the Windows Restart Manager which processes hold this path (F5)"/>
                 <Button Grid.Row="0" Grid.Column="3" Content="Cancel scan" Margin="8,0,0,0"
@@ -97,15 +97,16 @@
                 <ColumnDefinition Width="380"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" CornerRadius="4">
                 <Grid>
-                    <DataGrid AutomationProperties.Name="Locking processes" ItemsSource="{Binding Processes}" SelectedItem="{Binding SelectedProcess}" IsReadOnly="True"
+                    <DataGrid FrozenColumnCount="1" AutomationProperties.Name="Locking processes" ItemsSource="{Binding Processes}" SelectedItem="{Binding SelectedProcess}" IsReadOnly="True"
                               Visibility="{Binding HasProcesses, Converter={StaticResource BoolToVis}}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Process" Binding="{Binding DisplayName}" Width="*" MinWidth="120">
+                            <DataGridTextColumn Header="Process" Binding="{Binding DisplayName}" Width="*" MinWidth="144" MaxWidth="280">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                        <Setter Property="ToolTip" Value="{Binding DisplayName}"/>
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
@@ -134,7 +135,7 @@
                 </Grid>
             </Border>
 
-            <Border Grid.Column="1" Margin="16,0,0,0" Style="{StaticResource Card}">
+            <Border Grid.Column="1" Style="{StaticResource Inspector}">
                 <Grid>
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
                                 Visibility="{Binding SelectedProcess, Converter={StaticResource NullToVis}, ConverterParameter=invert}">
@@ -151,21 +152,21 @@
                                 <Border Style="{StaticResource Pill}" Margin="10,0,0,0"
                                         Visibility="{Binding IsCriticalSystemProcess, Converter={StaticResource BoolToVis}}"
                                         ToolTip="Windows system process. Stopping it can crash Windows or log you out.">
-                                    <TextBlock Text="System process" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                                    <TextBlock Text="System process" Foreground="{DynamicResource WarningBrush}" FontSize="12"/>
                                 </Border>
                                 <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Background="{DynamicResource AccentSoftBrush}"
                                         Visibility="{Binding IsCurrentProcess, Converter={StaticResource BoolToVis}}"
                                         ToolTip="PowerDesk itself holds this lock; it cannot be stopped from here.">
-                                    <TextBlock Text="This app" Foreground="{DynamicResource AccentBrush}" FontSize="11"/>
+                                    <TextBlock Text="This app" Foreground="{DynamicResource AccentBrush}" FontSize="12"/>
                                 </Border>
                                 <Border Style="{StaticResource Pill}" Margin="10,0,0,0"
                                         Visibility="{Binding IsService, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding ServiceName, StringFormat=Service {0}}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>
+                                    <TextBlock Text="{Binding ServiceName, StringFormat=Service {0}}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
                                 </Border>
                             </StackPanel>
                             <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,14"/>
                             <TextBlock Text="Path" Style="{StaticResource TextCaption}"/>
-                            <TextBox AutomationProperties.Name="Process executable path" Text="{Binding ProcessPath, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"
+                            <TextBox AutomationProperties.Name="Process executable path" Text="{Binding ProcessPath, Mode=OneWay}" IsReadOnly="True" FontFamily="{StaticResource MonoFont}" TextWrapping="Wrap" Margin="0,4,0,0"
                                      ToolTip="Read-only. Select and copy if needed."/>
                             <TextBlock Text="Window" Style="{StaticResource TextCaption}" Margin="0,12,0,0"/>
                             <TextBlock Text="{Binding MainWindowTitle, TargetNullValue=-}" TextWrapping="Wrap"/>

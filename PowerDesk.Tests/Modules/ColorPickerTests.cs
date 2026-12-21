@@ -76,6 +76,19 @@ public sealed class ColorPickerTests
         => Assert.Equal((h, s, l), ColorLogic.ToHsl(r, g, b));
 
     [Fact]
+    public void DialogSpectrum_PreservesExactChannelsAndWrapsTheHueEndpoint()
+    {
+        foreach (var color in new[] { (59, 130, 246), (128, 128, 128), (255, 0, 1), (0, 0, 0), (255, 255, 255) })
+        {
+            var (r, g, b) = color;
+            var (hue, saturation, lightness) = ColorLogic.HslValues(r, g, b);
+            Assert.Equal(color, ColorLogic.FromHsl(hue, saturation, lightness));
+        }
+        Assert.Equal((255, 0, 0), ColorLogic.FromHsl(360, 100, 50));
+        Assert.Equal((128, 128, 128), ColorLogic.FromHsl(180, 0, 50));
+    }
+
+    [Fact]
     public void ToHsl_HueNear360WrapsToZero()
     {
         // Nearly pure red with a hint of blue: hue is 359.76 degrees, which must round to 0 not 360.

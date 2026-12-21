@@ -4,154 +4,183 @@
              Background="{DynamicResource SurfaceBaseBrush}"
              Foreground="{DynamicResource TextPrimaryBrush}">
     <UserControl.Resources>
-        <!-- Keyed (not implicit) so it only reaches the tool card itself. An implicit Border style here
-             would also hit the icon box and pill Borders inside the card and apply the Card padding to them. -->
-        <Style x:Key="ToolCard" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-                </Trigger>
-            </Style.Triggers>
+        <Style x:Key="ToolRow" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Padding" Value="12,4"/>
+            <Setter Property="MinHeight" Value="49"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="ToolTipService.ShowsToolTipOnKeyboardFocus" Value="True"/>
         </Style>
+        <Style x:Key="Reading" TargetType="TextBlock" BasedOn="{StaticResource TextSubtitle}">
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+        </Style>
+        <Geometry x:Key="Shield">M 7,1 L 13,3 V 7 C 13,10 10,13 7,15 C 4,13 1,10 1,7 V 3 Z M 7,4 V 10</Geometry>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,24">
-        <StackPanel MaxWidth="1100" HorizontalAlignment="Stretch">
+    <Grid Margin="{StaticResource PageInset}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="3*" MaxWidth="816"/>
+            <ColumnDefinition Width="20"/>
+            <ColumnDefinition Width="2*" MinWidth="302" MaxWidth="544"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MaxHeight="680"/>
+        </Grid.RowDefinitions>
+        <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,18">
+            <StackPanel x:Name="AdminHint" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Path Data="{StaticResource Shield}" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.4" VerticalAlignment="Center"/>
+                <TextBlock Text="Some actions need administrator access" Style="{StaticResource TextCaption}" Margin="8,0,0,0"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource TextDisplay}" Text="Dashboard" AutomationProperties.HeadingLevel="Level1"/>
+        </DockPanel>
 
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource TextDisplay}" Text="Dashboard"/>
-                    <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
-                               Text="A quick view of every tool installed in PowerDesk."/>
-                </StackPanel>
-                <Border Grid.Column="1" Style="{StaticResource Pill}" VerticalAlignment="Top" Margin="0,6,0,0"
-                        x:Name="AdminPill" Visibility="Collapsed"
-                        ToolTip="PowerDesk is running with administrator rights. Every tool has full control.">
-                    <TextBlock Text="Administrator" Foreground="{DynamicResource WarningBrush}" FontSize="11" FontWeight="SemiBold"/>
-                </Border>
-            </Grid>
-
-            <!-- Tool cards -->
-            <TextBlock Style="{StaticResource TextSubtitle}" Text="Tools" Margin="0,24,0,12"/>
-            <ItemsControl x:Name="ToolCards">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <!-- Fixed width, flexible height: long descriptions wrap instead of being clipped. -->
-                        <WrapPanel ItemWidth="350"/>
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Style="{StaticResource ToolCard}" Margin="0,0,16,16" MinHeight="170"
-                                Cursor="Hand" MouseLeftButtonUp="Card_MouseLeftButtonUp" Tag="{Binding Id}"
-                                AutomationProperties.Name="{Binding DisplayName}">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,14,0,0">
-                                    <Button Style="{StaticResource PrimaryButton}" Content="Open"
-                                            Click="OpenTool_Click" Tag="{Binding Id}"
-                                            AutomationProperties.Name="{Binding DisplayName, StringFormat=Open {0}}"/>
-                                    <Border Style="{StaticResource Pill}" Margin="10,0,0,0"
-                                            ToolTip="Some actions in this tool need administrator rights. Settings → Relaunch as administrator."
-                                            Visibility="{Binding NeedsAdminBadge, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="Admin unlocks more" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
-                                    </Border>
-                                </StackPanel>
-                                <StackPanel>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Border Width="34" Height="34" Background="{DynamicResource AccentSoftBrush}" CornerRadius="8">
-                                            <Path Width="16" Height="16" Stretch="Uniform"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  Fill="{DynamicResource AccentBrush}"
-                                                  Data="{Binding IconGeometry}"/>
-                                        </Border>
-                                        <TextBlock Text="{Binding DisplayName}" Style="{StaticResource TextSubtitle}"
-                                                   Margin="12,0,0,0" VerticalAlignment="Center"/>
+        <TextBlock Grid.Row="1" Text="All tools" Style="{StaticResource TextSubtitle}" Margin="0,0,0,10"/>
+        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="5">
+            <ScrollViewer x:Name="ToolScroller" VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="ToolList" MinHeight="{Binding ViewportHeight, ElementName=ToolScroller}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="1"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button x:Name="Launcher" Style="{StaticResource ToolRow}" Click="OpenTool_Click" Tag="{Binding Module.Id}"
+                                    AutomationProperties.Name="{Binding Module.DisplayName, StringFormat=Open {0}}"
+                                    AutomationProperties.ItemStatus="{Binding StartupNote}"
+                                    AutomationProperties.HelpText="{Binding Module.Description}"
+                                    ToolTip="{Binding StartupNote}">
+                                <DockPanel>
+                                    <Path Width="21" Height="21" Stretch="Uniform" VerticalAlignment="Center"
+                                          Fill="{DynamicResource AccentBrush}" Data="{Binding Module.IconGeometry}"/>
+                                    <Path x:Name="Arrow" DockPanel.Dock="Right" Margin="16,0,4,0" VerticalAlignment="Center"
+                                          Data="M 1,1 L 6,6 L 1,11" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5">
+                                        <Path.RenderTransform>
+                                            <TranslateTransform/>
+                                        </Path.RenderTransform>
+                                    </Path>
+                                    <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Module.DisplayName}" FontWeight="SemiBold" FontSize="15"/>
+                                            <Path Margin="9,0,0,0" Data="{StaticResource Shield}" Stroke="{DynamicResource TextSecondaryBrush}"
+                                                  VerticalAlignment="Center" StrokeThickness="1.4" Height="14" Width="12" Stretch="Uniform"
+                                                  ToolTip="Some actions need administrator access. Relaunch from Settings."
+                                                  AutomationProperties.Name="Some actions need administrator access">
+                                                <Path.Style>
+                                                    <Style TargetType="Path">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding Module.RequiresAdminForFullControl}" Value="True"/>
+                                                                    <Condition Binding="{Binding ShowAdminHint, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True"/>
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Path.Style>
+                                            </Path>
+                                            <TextBlock Text="Needs attention" Foreground="{DynamicResource WarningBrush}" Margin="10,0,0,0"
+                                                       VerticalAlignment="Center" Visibility="{Binding StartupNote, Converter={StaticResource NullToVis}}"/>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Module.Description}" Style="{StaticResource TextCaption}"
+                                                   TextWrapping="Wrap" Margin="0,2,0,0"/>
                                     </StackPanel>
-                                    <TextBlock Text="{Binding Description}" Style="{StaticResource TextCaption}"
-                                               Margin="0,10,0,0" TextWrapping="Wrap" LineHeight="18"/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                                </DockPanel>
+                            </Button>
+                            <DataTemplate.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsMouseOver, ElementName=Launcher}" Value="True"/>
+                                        <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <MultiDataTrigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="Arrow" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                                                 To="3" Duration="0:0:0.14" DecelerationRatio="1"/>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </MultiDataTrigger.EnterActions>
+                                    <MultiDataTrigger.ExitActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="Arrow" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                                                 To="0" Duration="0:0:0.1" DecelerationRatio="1"/>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </MultiDataTrigger.ExitActions>
+                                </MultiDataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
 
-            <!-- Health cards -->
-            <TextBlock Style="{StaticResource TextSubtitle}" Text="Health" Margin="0,12,0,12"/>
-            <WrapPanel>
-                <Border Style="{StaticResource Card}" Width="240" Margin="0,0,16,16"
-                        ToolTip="Open WindowSizer to refresh this count.">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource TextCaption}" Text="Windows at last refresh"/>
-                        <TextBlock x:Name="StatWindows" Text="—" Style="{StaticResource TextDisplay}" Margin="0,2,0,0"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}" Width="240" Margin="0,0,16,16"
-                        ToolTip="Global hotkeys registered by WindowSizer.">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource TextCaption}" Text="Active hotkeys"/>
-                        <TextBlock x:Name="StatHotkeys" Text="—" Style="{StaticResource TextDisplay}" Margin="0,2,0,0"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}" Width="240" Margin="0,0,16,16"
-                        ToolTip="Entries StartupPilot found across registry, Startup folders, and scheduled tasks.">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource TextCaption}" Text="Startup items"/>
-                        <TextBlock x:Name="StatStartup" Text="—" Style="{StaticResource TextDisplay}" Margin="0,2,0,0"/>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}" Width="240" Margin="0,0,16,16"
-                        ToolTip="Startup entries whose target file no longer exists.">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource TextCaption}" Text="Orphaned items"/>
-                        <TextBlock x:Name="StatOrphans" Text="—" Style="{StaticResource TextDisplay}" Margin="0,2,0,0"/>
-                    </StackPanel>
-                </Border>
-            </WrapPanel>
-
-            <!-- Recent actions -->
-            <Grid Margin="0,12,0,12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource TextSubtitle}" Text="Recent activity" VerticalAlignment="Center"/>
-                <Button Grid.Column="1" x:Name="ClearRecentButton" Style="{StaticResource GhostButton}" Content="Clear"
-                        Click="ClearRecent_Click" ToolTip="Clear the activity feed (this session only)."/>
-            </Grid>
-            <Border Style="{StaticResource Card}">
-                <Grid>
-                    <TextBlock x:Name="RecentEmpty" Style="{StaticResource TextCaption}" Margin="0,6"
-                               Text="Nothing yet. Actions you take in any tool show up here."/>
-                    <ItemsControl x:Name="RecentList" MaxHeight="280">
-                        <ItemsControl.Template>
-                            <ControlTemplate>
-                                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                    <ItemsPresenter/>
-                                </ScrollViewer>
-                            </ControlTemplate>
-                        </ItemsControl.Template>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="70"/>
-                                        <ColumnDefinition Width="120"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{Binding TimestampDisplay}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Module}" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding Description}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Description}"/>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </Grid>
+        <TextBlock Grid.Column="2" Grid.Row="1" Text="At a glance" Style="{StaticResource TextSubtitle}" Margin="0,0,0,10"/>
+        <Grid Grid.Column="2" Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*" MinHeight="76"/>
+            </Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Padding="18,10">
+                <StackPanel>
+                    <Grid Height="36" ToolTip="Open WindowSizer to refresh this count.">
+                        <TextBlock Text="Windows at last refresh" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="StatWindows" Style="{StaticResource Reading}"/>
+                    </Grid>
+                    <Grid Height="36" ToolTip="Global shortcuts registered by WindowSizer.">
+                        <TextBlock Text="Active hotkeys" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="StatHotkeys" Style="{StaticResource Reading}"/>
+                    </Grid>
+                    <Border Height="1" Margin="0,6" Background="{DynamicResource DividerBrush}"/>
+                    <Grid Height="36" ToolTip="Registry, Startup folders and scheduled tasks from the last full scan.">
+                        <TextBlock Text="Startup items" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="StatStartup" Style="{StaticResource Reading}"/>
+                    </Grid>
+                    <Grid Height="36" ToolTip="Startup entries whose target file is missing.">
+                        <TextBlock Text="Orphaned items" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="StatOrphans" Style="{StaticResource Reading}"/>
+                    </Grid>
+                    <TextBlock x:Name="SnapshotHint" Style="{StaticResource TextCaption}" Margin="0,5,0,4" TextWrapping="Wrap"/>
+                </StackPanel>
             </Border>
 
-        </StackPanel>
-    </ScrollViewer>
+            <DockPanel Grid.Row="1" Margin="0,18,0,8">
+                <Button DockPanel.Dock="Right" x:Name="ClearRecentButton" Style="{StaticResource GhostButton}" Content="Clear"
+                        Click="ClearRecent_Click" ToolTip="Clear activity from this session."/>
+                <TextBlock Text="Recent activity" Style="{StaticResource TextSubtitle}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <Border Grid.Row="2" Style="{StaticResource Card}" Padding="16,8">
+                <Grid>
+                    <TextBlock x:Name="RecentEmpty" Text="Actions from this session will appear here." Margin="0,10" VerticalAlignment="Center" TextAlignment="Center"
+                               TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="RecentList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,8,4,8">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding TimestampDisplay}" Style="{StaticResource TextCaption}"
+                                                       Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Module}" FontWeight="SemiBold"/>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding Description}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                                   TextTrimming="CharacterEllipsis" MaxHeight="38" ToolTip="{Binding Description}"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
 </UserControl>

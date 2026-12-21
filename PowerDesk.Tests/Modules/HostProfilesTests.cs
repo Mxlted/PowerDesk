@@ -250,7 +250,7 @@ public sealed class HostProfilesFileTests : IDisposable
         public string? Message { get; private set; }
         public bool Destructive { get; private set; }
         public Func<bool> Answer { get; set; } = () => true;
-        public bool Confirm(string message, string title, bool destructive = false)
+        public bool Confirm(string message, string title, string action, bool destructive = false)
         {
             Message = message;
             Destructive = destructive;

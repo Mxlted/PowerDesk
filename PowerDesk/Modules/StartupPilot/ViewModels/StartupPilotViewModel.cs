@@ -463,15 +463,15 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     {
         if (undo is { TargetFingerprint: null })
             return _confirm.Confirm($"Older history cannot verify the original command. Restore '{item.Name}' to {undo.OldValueLabel}?\n\nCurrent command\n{item.CommandLine}",
-                "Confirm undo", destructive: true);
+                "Confirm undo", "Restore", destructive: true);
         if (mode == ServiceStartupType.Automatic)
             return _confirm.Confirm($"Set '{item.Name}' to Automatic?\n\nThis service can start when Windows starts.",
-                "Confirm service startup type", destructive: true);
+                "Confirm service startup type", "Set automatic", destructive: true);
         if (!ConfirmBeforeDisable || enabled || mode == ServiceStartupType.Manual) return true;
         if (mode == ServiceStartupType.Disabled)
             return _confirm.Confirm($"Disable service '{item.Name}'?\n\nDisabled services cannot start until their startup type is changed again.",
-                "Confirm service disable", destructive: true);
-        return _confirm.Confirm($"Disable '{item.Name}'?\n\n{item.CommandLine}", "Confirm disable", destructive: true);
+                "Confirm service disable", "Disable service", destructive: true);
+        return _confirm.Confirm($"Disable '{item.Name}'?\n\n{item.CommandLine}", "Confirm disable", "Disable", destructive: true);
     }
 
     private async Task ApplySingleAsync(StartupItem item, bool enabled, ServiceStartupType? mode = null,
@@ -584,7 +584,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         var failed = new List<string>();
         try
         {
-            if (!_confirm.Confirm(prompt, "Add to startup", destructive: false)) return;
+            if (!_confirm.Confirm(prompt, "Add to startup", "Add to startup", destructive: false)) return;
             foreach (var file in files)
             {
                 var result = await RunControllerAsync(() => _controller.AddStartupFolderEntry(file));
@@ -656,7 +656,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         try
         {
             if (!enable && ConfirmBeforeDisable &&
-                !_confirm.Confirm($"Disable {pending.Count} item(s)?", "Confirm bulk disable", destructive: true))
+                !_confirm.Confirm($"Disable {pending.Count} item(s)?", "Confirm bulk disable", "Disable items", destructive: true))
                 return;
 
             int changed = 0, needAdmin = 0, failed = 0, unverified = 0;

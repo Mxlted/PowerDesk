@@ -1,0 +1,26 @@
+<shared:DialogWindow x:Class="PowerDesk.Views.PromptDialog" x:ClassModifier="internal"
+                     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                     xmlns:shared="clr-namespace:PowerDesk.Shared"
+                     AutomationProperties.HelpText="{Binding Text, ElementName=PromptMessage}">
+    <StackPanel>
+        <ScrollViewer MaxHeight="310" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer.Style>
+                <Style TargetType="ScrollViewer">
+                    <Setter Property="Focusable" Value="False"/>
+                    <Style.Triggers>
+                        <Trigger Property="ComputedVerticalScrollBarVisibility" Value="Visible">
+                            <Setter Property="Focusable" Value="True"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </ScrollViewer.Style>
+            <TextBlock x:Name="PromptMessage" Style="{DynamicResource TextBody}" Margin="0,0,10,0"
+                       LineHeight="21" Foreground="{DynamicResource TextSecondaryBrush}"/>
+        </ScrollViewer>
+        <StackPanel Style="{DynamicResource DialogActions}">
+            <Button x:Name="CancelAction" Content="Cancel" MinWidth="90" IsCancel="True" Margin="0,0,8,0"/>
+            <Button x:Name="AcceptAction" MinWidth="90" Style="{DynamicResource PrimaryButton}" Click="Accept_Click"/>
+        </StackPanel>
+    </StackPanel>
+</shared:DialogWindow>

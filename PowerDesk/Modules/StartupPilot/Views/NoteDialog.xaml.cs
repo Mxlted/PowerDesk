@@ -1,17 +1,18 @@
 using System.Windows;
 using System.Windows.Input;
+using PowerDesk.Shared;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
 namespace PowerDesk.Modules.StartupPilot.Views;
 
-public partial class NoteDialog : Window
+public partial class NoteDialog : DialogWindow
 {
     public string NoteText { get; private set; } = string.Empty;
 
     public NoteDialog(string itemName, string existingNote)
     {
         InitializeComponent();
-        HeaderLabel.Text = $"Note for {itemName}";
+        HeaderLabel.Text = itemName;
         HeaderLabel.ToolTip = itemName;
         NoteInput.Text = existingNote ?? string.Empty;
         NoteText = existingNote ?? string.Empty;
@@ -19,8 +20,6 @@ public partial class NoteDialog : Window
     }
 
     private void Save_Click(object sender, RoutedEventArgs e) => Save();
-
-    private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
 
     private void NoteInput_PreviewKeyDown(object sender, KeyEventArgs e)
     {

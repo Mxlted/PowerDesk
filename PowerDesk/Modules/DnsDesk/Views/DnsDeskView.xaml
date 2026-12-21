@@ -7,13 +7,14 @@
         <Style x:Key="CellText" TargetType="TextBlock">
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
         </Style>
         <Style x:Key="MonoCellText" TargetType="TextBlock" BasedOn="{StaticResource CellText}">
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="32,24">
+    <Grid Margin="{StaticResource PageInset}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -23,7 +24,7 @@
 
         <DockPanel Grid.Row="0" LastChildFill="False">
             <StackPanel DockPanel.Dock="Left">
-                <TextBlock Style="{StaticResource TextDisplay}" Text="DnsDesk"/>
+                <TextBlock Style="{StaticResource TextDisplay}" Text="DnsDesk" AutomationProperties.HeadingLevel="Level1"/>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0"
                            Text="Select an adapter and a profile to review DNS changes."/>
                 <Border Style="{StaticResource Pill}" Margin="0,8,0,0"
@@ -32,7 +33,7 @@
                                Text="Administrator required to change DNS servers"/>
                 </Border>
             </StackPanel>
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="Flush DNS" Command="{Binding FlushDnsCommand}"
                         ToolTip="Clear the local DNS resolver cache (ipconfig /flushdns). No administrator rights needed."/>
                 <Button Content="Relaunch as administrator" Margin="8,0,0,0"
@@ -44,27 +45,26 @@
             </StackPanel>
         </DockPanel>
 
-        <WrapPanel Grid.Row="1" Margin="0,16,0,4">
-            <Border Style="{StaticResource Card}" MinWidth="160" Margin="0,0,12,12">
-                <StackPanel>
-                    <TextBlock Text="Adapters" Style="{StaticResource TextCaption}"/>
-                    <TextBlock Text="{Binding AdapterCount}" Style="{StaticResource TextTitle}"/>
-                </StackPanel>
-            </Border>
-            <Border Style="{StaticResource Card}" MinWidth="160" Margin="0,0,12,12">
-                <StackPanel>
-                    <TextBlock Text="Online" Style="{StaticResource TextCaption}"/>
-                    <TextBlock Text="{Binding OnlineCount}" Style="{StaticResource TextTitle}" Foreground="{DynamicResource SuccessBrush}"/>
-                </StackPanel>
-            </Border>
-            <Border Style="{StaticResource Card}" MinWidth="200" Margin="0,0,12,12">
-                <StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource SummaryBar}">
+            <DockPanel>
+                <Border Style="{StaticResource SummaryField}" MinWidth="120">
+                    <StackPanel>
+                        <TextBlock Text="Adapters" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="{Binding AdapterCount}" Style="{StaticResource TextSubtitle}"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SummaryField}" MinWidth="120">
+                    <StackPanel>
+                        <TextBlock Text="Online" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="{Binding OnlineCount}" Style="{StaticResource TextSubtitle}" Foreground="{DynamicResource SuccessBrush}"/>
+                    </StackPanel>
+                </Border>
+                <StackPanel HorizontalAlignment="Right">
                     <TextBlock Text="Last refresh" Style="{StaticResource TextCaption}"/>
-                    <TextBlock Style="{StaticResource TextTitle}" FontSize="16"
-                               Text="{Binding LastRefresh, StringFormat={}{0:HH:mm:ss}, TargetNullValue=Never}"/>
+                    <TextBlock Style="{StaticResource TextSubtitle}" Text="{Binding LastRefresh, StringFormat={}{0:HH:mm:ss}, TargetNullValue=Never}"/>
                 </StackPanel>
-            </Border>
-        </WrapPanel>
+            </DockPanel>
+        </Border>
 
         <StackPanel Grid.Row="2">
             <ProgressBar IsIndeterminate="True" Height="3" Margin="0,0,0,12"
@@ -83,12 +83,12 @@
                 <ColumnDefinition Width="360"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" CornerRadius="4">
                 <Grid>
                     <DataGrid ItemsSource="{Binding Adapters}" SelectedItem="{Binding SelectedAdapter}" IsReadOnly="True"
-                              SelectionMode="Single" IsSynchronizedWithCurrentItem="False" MinColumnWidth="92" AutomationProperties.Name="Network adapters">
+                              SelectionMode="Single" IsSynchronizedWithCurrentItem="False" MinColumnWidth="92" FrozenColumnCount="1" AutomationProperties.Name="Network adapters">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Adapter" Binding="{Binding Name}" Width="*" MinWidth="140"
+                            <DataGridTextColumn Header="Adapter" Binding="{Binding Name}" Width="*" MinWidth="144" MaxWidth="280"
                                                 ElementStyle="{StaticResource CellText}"/>
                             <DataGridTextColumn Header="Status" Binding="{Binding StatusLabel}" Width="90"
                                                 ElementStyle="{StaticResource CellText}"/>
@@ -112,85 +112,90 @@
                 </Grid>
             </Border>
 
-            <ScrollViewer Grid.Column="1" Margin="16,0,0,0" VerticalScrollBarVisibility="Auto">
-                <StackPanel>
-                    <TextBlock Text="Profile" Style="{StaticResource TextSubtitle}"/>
-                    <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" Margin="0,10,0,0"
-                              ToolTip="{Binding SelectedProfile.ServerLabel}"
-                              AutomationProperties.Name="DNS profile"/>
-                    <StackPanel Visibility="{Binding IsCustomProfile, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
-                        <StackPanel.Resources>
-                            <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-                                <Setter Property="FontFamily" Value="Consolas"/>
-                                <Setter Property="Margin" Value="0,4,0,0"/>
-                            </Style>
-                        </StackPanel.Resources>
-                        <TextBlock Text="Enter a primary address for IPv4, IPv6 or both." Style="{StaticResource TextCaption}" TextWrapping="Wrap"/>
-                        <TextBlock Text="IPv4 primary" Style="{StaticResource TextCaption}" Margin="0,6,0,0"/>
-                        <TextBox Text="{Binding CustomIpv4Primary, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="Custom IPv4 primary DNS" ToolTip="e.g. 1.1.1.1">
-                            <TextBox.InputBindings>
-                                <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
-                            </TextBox.InputBindings>
-                        </TextBox>
-                        <TextBlock Text="IPv4 secondary (optional)" Style="{StaticResource TextCaption}" Margin="0,8,0,0"/>
-                        <TextBox Text="{Binding CustomIpv4Secondary, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="Custom IPv4 secondary DNS" ToolTip="e.g. 1.0.0.1">
-                            <TextBox.InputBindings>
-                                <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
-                            </TextBox.InputBindings>
-                        </TextBox>
-                        <TextBlock Text="IPv6 primary" Style="{StaticResource TextCaption}" Margin="0,8,0,0"/>
-                        <TextBox Text="{Binding CustomIpv6Primary, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="Custom IPv6 primary DNS" ToolTip="e.g. 2606:4700:4700::1111">
-                            <TextBox.InputBindings>
-                                <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
-                            </TextBox.InputBindings>
-                        </TextBox>
-                        <TextBlock Text="IPv6 secondary (optional)" Style="{StaticResource TextCaption}" Margin="0,8,0,0"/>
-                        <TextBox Text="{Binding CustomIpv6Secondary, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="Custom IPv6 secondary DNS" ToolTip="e.g. 2606:4700:4700::1001">
-                            <TextBox.InputBindings>
-                                <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
-                            </TextBox.InputBindings>
-                        </TextBox>
-                    </StackPanel>
-
-                    <TextBlock Text="Select an adapter to preview changes." Style="{StaticResource TextBody}"
-                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,12,0,0"
-                               Visibility="{Binding SelectedAdapter, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
-
-                    <StackPanel Margin="0,18,0,0" Visibility="{Binding SelectedAdapter, Converter={StaticResource NullToVis}}">
-                        <TextBlock Text="{Binding SelectedAdapter.Name, StringFormat=DNS on {0}}" TextWrapping="Wrap"
-                                   Style="{StaticResource TextSubtitle}"/>
-                        <TextBlock Text="{Binding Ipv4Preview}" Style="{StaticResource TextBody}" Margin="0,10,0,0"/>
-                        <TextBlock Text="{Binding Ipv6Preview}" Style="{StaticResource TextBody}" Margin="0,10,0,0"/>
-                        <TextBlock Text="{Binding PreviewNotice}" Style="{StaticResource TextBody}" Margin="0,10,0,0"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite"
-                                   Visibility="{Binding PreviewNotice, Converter={StaticResource NullToVis}}"/>
-                    </StackPanel>
-                    <Button Content="Apply to selected adapter" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0"
-                            Command="{Binding ApplyProfileCommand}"
-                            ToolTip="Review and confirm these DNS settings before changing the adapter."/>
-                    <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,18"/>
-
-                    <StackPanel DataContext="{Binding SelectedAdapter}" Visibility="{Binding Converter={StaticResource NullToVis}}">
-                        <TextBlock Text="{Binding Description}" Style="{StaticResource TextBody}"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                            <Border Style="{StaticResource Pill}">
-                                <TextBlock Text="{Binding StatusLabel}" Style="{StaticResource TextCaption}"/>
-                            </Border>
-                            <Border Style="{StaticResource Pill}" Margin="6,0,0,0">
-                                <TextBlock Text="{Binding TypeLabel}" Style="{StaticResource TextCaption}"/>
-                            </Border>
+            <Border Grid.Column="1" Style="{StaticResource Inspector}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="Profile" Style="{StaticResource TextSubtitle}"/>
+                        <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" Margin="0,10,0,0"
+                                  ToolTip="{Binding SelectedProfile.ServerLabel}"
+                                  AutomationProperties.Name="DNS profile"/>
+                        <StackPanel Visibility="{Binding IsCustomProfile, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                            <StackPanel.Resources>
+                                <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                    <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+                                    <Setter Property="Margin" Value="0,4,0,0"/>
+                                </Style>
+                            </StackPanel.Resources>
+                            <TextBlock Text="Enter a primary address for IPv4, IPv6 or both." Style="{StaticResource TextCaption}" TextWrapping="Wrap"/>
+                            <TextBlock Text="IPv4 primary" Style="{StaticResource TextCaption}" Margin="0,6,0,0"/>
+                            <TextBox Text="{Binding CustomIpv4Primary, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="Custom IPv4 primary DNS" ToolTip="e.g. 1.1.1.1">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
+                                </TextBox.InputBindings>
+                            </TextBox>
+                            <TextBlock Text="IPv4 secondary (optional)" Style="{StaticResource TextCaption}" Margin="0,8,0,0"/>
+                            <TextBox Text="{Binding CustomIpv4Secondary, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="Custom IPv4 secondary DNS" ToolTip="e.g. 1.0.0.1">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
+                                </TextBox.InputBindings>
+                            </TextBox>
+                            <TextBlock Text="IPv6 primary" Style="{StaticResource TextCaption}" Margin="0,8,0,0"/>
+                            <TextBox Text="{Binding CustomIpv6Primary, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="Custom IPv6 primary DNS" ToolTip="e.g. 2606:4700:4700::1111">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
+                                </TextBox.InputBindings>
+                            </TextBox>
+                            <TextBlock Text="IPv6 secondary (optional)" Style="{StaticResource TextCaption}" Margin="0,8,0,0"/>
+                            <TextBox Text="{Binding CustomIpv6Secondary, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="Custom IPv6 secondary DNS" ToolTip="e.g. 2606:4700:4700::1001">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Return" Command="{Binding ApplyProfileCommand}"/>
+                                </TextBox.InputBindings>
+                            </TextBox>
                         </StackPanel>
-                        <TextBlock Text="IPv6 status" Style="{StaticResource TextCaption}" Margin="0,14,0,0"/>
-                        <TextBlock Text="{Binding Ipv6StatusLabel}"/>
-                        <TextBlock Text="Gateways" Style="{StaticResource TextCaption}" Margin="0,14,0,0"/>
-                        <TextBlock Text="{Binding GatewayAddresses}" FontFamily="Consolas" TextWrapping="Wrap"/>
+
+                        <TextBlock Text="Select an adapter to preview changes." Style="{StaticResource TextBody}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,12,0,0"
+                                   Visibility="{Binding SelectedAdapter, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
+
+                        <StackPanel Margin="0,18,0,0" Visibility="{Binding SelectedAdapter, Converter={StaticResource NullToVis}}">
+                            <TextBlock Text="{Binding SelectedAdapter.Name, StringFormat=DNS on {0}}" TextWrapping="Wrap"
+                                       Style="{StaticResource TextSubtitle}"/>
+                            <TextBlock Text="{Binding Ipv4Preview}" Style="{StaticResource TextBody}" Margin="0,10,0,0"/>
+                            <TextBlock Text="{Binding Ipv6Preview}" Style="{StaticResource TextBody}" Margin="0,10,0,0"/>
+                            <TextBlock Text="{Binding PreviewNotice}" Style="{StaticResource TextBody}" Margin="0,10,0,0"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite"
+                                       Visibility="{Binding PreviewNotice, Converter={StaticResource NullToVis}}"/>
+                        </StackPanel>
+                        <Button Content="Apply to selected adapter" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0"
+                                Command="{Binding ApplyProfileCommand}"
+                                ToolTip="Review and confirm these DNS settings before changing the adapter."/>
+                        <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,18"/>
+
+                        <StackPanel DataContext="{Binding SelectedAdapter}" Visibility="{Binding Converter={StaticResource NullToVis}}">
+                            <TextBlock Text="{Binding Description}" Style="{StaticResource TextBody}"
+                                       Visibility="{Binding Description, Converter={StaticResource NullToVis}}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <Border Style="{StaticResource Pill}">
+                                    <TextBlock Text="{Binding StatusLabel}" Style="{StaticResource TextCaption}"/>
+                                </Border>
+                                <Border Style="{StaticResource Pill}" Margin="6,0,0,0">
+                                    <TextBlock Text="{Binding TypeLabel}" Style="{StaticResource TextCaption}"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="IPv6 status" Style="{StaticResource TextCaption}" Margin="0,14,0,0"/>
+                            <TextBlock Text="{Binding Ipv6StatusLabel}"/>
+                            <StackPanel Visibility="{Binding GatewayAddresses, Converter={StaticResource NullToVis}}">
+                                <TextBlock Text="Gateways" Style="{StaticResource TextCaption}" Margin="0,14,0,0"/>
+                                <TextBlock Text="{Binding GatewayAddresses}" FontFamily="{StaticResource MonoFont}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
-            </ScrollViewer>
+                </ScrollViewer>
+            </Border>
         </Grid>
     </Grid>
     <UserControl.InputBindings>

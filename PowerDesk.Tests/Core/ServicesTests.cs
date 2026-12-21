@@ -160,6 +160,7 @@ public sealed class ServicesTests
             StartMinimized = true,
             MinimizeToTrayOnClose = false,
             GlobalHotkeysEnabled = false,
+            CompactSidebar = true,
             LastPage = "HashDesk",
         };
         Assert.True(await storage.SaveAsync(file, settings));
@@ -169,6 +170,7 @@ public sealed class ServicesTests
         Assert.True(loaded.StartMinimized);
         Assert.False(loaded.MinimizeToTrayOnClose);
         Assert.False(loaded.GlobalHotkeysEnabled);
+        Assert.True(loaded.CompactSidebar);
         Assert.Equal("HashDesk", loaded.LastPage);
         Directory.Delete(dir, recursive: true);
     }

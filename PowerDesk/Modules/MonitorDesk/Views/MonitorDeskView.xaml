@@ -26,7 +26,7 @@
                                         <StackPanel>
                                             <TextBlock Text="{Binding Number}" Style="{StaticResource TextSubtitle}" HorizontalAlignment="Center"
                                                        AutomationProperties.AutomationId="MapNumber" AutomationProperties.Name="{Binding Number, StringFormat='Monitor {0}'}"/>
-                                            <TextBlock Text="Primary" FontSize="11" Foreground="{DynamicResource AccentBrush}"
+                                            <TextBlock Text="Primary" FontSize="12" Foreground="{DynamicResource AccentBrush}"
                                                        AutomationProperties.AutomationId="MapPrimary"
                                                        Visibility="{Binding IsPrimary, Converter={StaticResource BoolToVis}}"/>
                                         </StackPanel>
@@ -48,7 +48,7 @@
     <UserControl.InputBindings>
         <KeyBinding Key="F5" Command="{Binding RefreshCommand}"/>
     </UserControl.InputBindings>
-    <Grid Margin="32,24" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
+    <Grid Margin="{StaticResource PageInset}" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -65,9 +65,9 @@
                         ToolTip="Read the connected displays again (F5)"/>
             </StackPanel>
             <StackPanel Margin="0,0,16,0">
-                <TextBlock Style="{StaticResource TextDisplay}" Text="MonitorDesk"/>
+                <TextBlock Style="{StaticResource TextDisplay}" Text="MonitorDesk" AutomationProperties.HeadingLevel="Level1"/>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Text="Review display positions and primary changes. Drop a layout file here to import it."/>
+                           Text="Arrange displays or drop a saved layout here to import it."/>
             </StackPanel>
         </DockPanel>
 
@@ -87,9 +87,9 @@
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,16,0,0"
                       IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}">
             <StackPanel>
-                <Border Style="{StaticResource Card}" Padding="0">
+                <Border Style="{StaticResource Card}" Padding="0" CornerRadius="4">
                     <StackPanel>
-                        <Grid Margin="16,12">
+                        <Grid Margin="16,10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="2*"/>
@@ -101,7 +101,7 @@
                                 <TextBlock Text="{Binding MonitorCount}" Style="{StaticResource TextSubtitle}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1">
-                                <TextBlock Text="Virtual desktop" Style="{StaticResource TextCaption}"/>
+                                <TextBlock Text="Virtual desktop (pixels)" Style="{StaticResource TextCaption}"/>
                                 <TextBlock Text="{Binding VirtualBoundsLabel}" Style="{StaticResource TextSubtitle}"
                                            ToolTip="Bounding box of all displays in physical pixels"/>
                             </StackPanel>
@@ -198,7 +198,7 @@
                             <DockPanel Margin="0,6,0,0">
                                 <Button DockPanel.Dock="Right" Content="Save current" Margin="8,0,0,0" Command="{Binding SaveCurrentLayoutCommand}"
                                         ToolTip="Save the current arrangement of all connected displays"/>
-                                <TextBox Text="{Binding NewLayoutName, UpdateSourceTrigger=PropertyChanged}" MaxLength="64"
+                                <TextBox Tag="Layout name" Text="{Binding NewLayoutName, UpdateSourceTrigger=PropertyChanged}" MaxLength="64"
                                          AutomationProperties.Name="New layout name" ToolTip="Optional name for the current arrangement. Press Enter to save.">
                                     <TextBox.InputBindings>
                                         <KeyBinding Key="Enter" Command="{Binding SaveCurrentLayoutCommand}"/>
@@ -218,12 +218,12 @@
                                     <TextBlock Text="{Binding SelectedMonitor.DisplayLabel}" Style="{StaticResource TextSubtitle}"/>
                                 </DockPanel>
                                 <TextBlock Text="{Binding SelectedMonitor.DeviceName}" Style="{StaticResource TextCaption}" Margin="0,2,0,0"/>
-                                <TextBlock Text="{Binding SelectedMonitor.BoundsLabel}" FontFamily="Consolas" Margin="0,8,0,0"/>
+                                <TextBlock Text="{Binding SelectedMonitor.BoundsLabel}" FontFamily="{StaticResource MonoFont}" Margin="0,8,0,0"/>
                                 <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,14"/>
                                 <UniformGrid Columns="2">
                                     <StackPanel Margin="0,0,4,0">
                                         <TextBlock Text="X (pixels)" Style="{StaticResource TextCaption}" Margin="0,0,0,4"/>
-                                        <TextBox Text="{Binding EditX, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
+                                        <TextBox Text="{Binding EditX, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}"
                                                  AutomationProperties.Name="Display X" ToolTip="Left edge in physical pixels">
                                             <TextBox.InputBindings>
                                                 <KeyBinding Key="Enter" Command="{Binding ApplySelectedMonitorPositionCommand}"/>
@@ -232,7 +232,7 @@
                                     </StackPanel>
                                     <StackPanel Margin="4,0,0,0">
                                         <TextBlock Text="Y (pixels)" Style="{StaticResource TextCaption}" Margin="0,0,0,4"/>
-                                        <TextBox Text="{Binding EditY, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
+                                        <TextBox Text="{Binding EditY, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}"
                                                  AutomationProperties.Name="Display Y" ToolTip="Top edge in physical pixels">
                                             <TextBox.InputBindings>
                                                 <KeyBinding Key="Enter" Command="{Binding ApplySelectedMonitorPositionCommand}"/>

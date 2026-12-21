@@ -6,7 +6,7 @@
     <UserControl.InputBindings>
         <KeyBinding Key="F5" Command="{Binding LoadCurrentHostsCommand}"/>
     </UserControl.InputBindings>
-    <Grid Margin="32,24" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
+    <Grid Margin="{StaticResource PageInset}" AllowDrop="True" PreviewDragOver="Root_PreviewDragOver" PreviewDrop="Root_PreviewDrop" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -24,18 +24,18 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <StackPanel Orientation="Horizontal">
-                <TextBlock Style="{StaticResource TextDisplay}" Text="HostProfiles"/>
+                <TextBlock Style="{StaticResource TextDisplay}" Text="HostProfiles" AutomationProperties.HeadingLevel="Level1"/>
                 <Border Style="{StaticResource Pill}" Margin="12,0,0,0"
                         Visibility="{Binding IsAdmin, Converter={StaticResource InverseBoolToVis}}"
                         ToolTip="You can review and edit profiles without elevation. Applying one requires administrator access.">
-                    <TextBlock Text="Admin required to apply" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                    <TextBlock Text="Admin required to apply" Foreground="{DynamicResource WarningBrush}" FontSize="12"/>
                 </Border>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="Copy path" Command="{Binding CopyHostsPathCommand}" ToolTip="Copy the hosts file path to the clipboard"/>
                 <Button Content="Backups" Margin="8,0,0,0" Command="{Binding OpenBackupsFolderCommand}"
                         ToolTip="Open the folder holding the hosts file backups that are taken before each apply"/>
-                <Button Content="Relaunch as admin" Margin="8,0,0,0"
+                <Button Content="Relaunch as administrator" Margin="8,0,0,0"
                         Command="{Binding RelaunchAsAdminCommand}"
                         ToolTip="Restart PowerDesk elevated so profiles can be applied"
                         Visibility="{Binding IsAdmin, Converter={StaticResource InverseBoolToVis}}"/>
@@ -49,40 +49,42 @@
                        Visibility="{Binding ReloadNotice, Converter={StaticResource NullToVis}}"/>
         </Grid>
 
-        <Grid Grid.Row="1" Margin="0,16,0,16">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <Border Grid.Row="1" Style="{StaticResource SummaryBar}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Style="{StaticResource Card}" MinWidth="150" Margin="0,0,12,0">
-                <StackPanel>
-                    <TextBlock Text="Profiles" Style="{StaticResource TextCaption}"/>
-                    <TextBlock Text="{Binding ProfileCount}" Style="{StaticResource TextTitle}"/>
-                </StackPanel>
-            </Border>
-            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0,0,12,0">
-                <StackPanel>
-                    <TextBlock Text="Hosts file" Style="{StaticResource TextCaption}"/>
-                    <TextBlock Text="{Binding HostsPath}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTip="{Binding HostsPath}"/>
-                    <TextBlock Text="{Binding CurrentHostsSummary}" Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-            </Border>
-            <Border Grid.Column="2" Style="{StaticResource Card}" MinWidth="170">
-                <StackPanel>
-                    <TextBlock Text="Last loaded" Style="{StaticResource TextCaption}"/>
-                    <TextBlock Text="{Binding LastLoaded, StringFormat={}{0:HH:mm:ss}, TargetNullValue=-}" Style="{StaticResource TextTitle}" FontSize="16"/>
-                </StackPanel>
-            </Border>
+                <Border Grid.Column="0" Style="{StaticResource SummaryField}" MinWidth="112">
+                    <StackPanel>
+                        <TextBlock Text="Profiles" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="{Binding ProfileCount}" Style="{StaticResource TextSubtitle}"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Style="{StaticResource SummaryField}">
+                    <StackPanel>
+                        <TextBlock Text="Hosts file" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="{Binding HostsPath}" FontFamily="{StaticResource MonoFont}" TextTrimming="CharacterEllipsis" ToolTip="{Binding HostsPath}"/>
+                        <TextBlock Text="{Binding CurrentHostsSummary}" Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" MinWidth="104">
+                    <StackPanel>
+                        <TextBlock Text="Last loaded" Style="{StaticResource TextCaption}"/>
+                        <TextBlock Text="{Binding LastLoaded, StringFormat={}{0:HH:mm:ss}, TargetNullValue=-}" Style="{StaticResource TextSubtitle}"/>
+                    </StackPanel>
+                </Border>
 
-            <ProgressBar Grid.Row="1" Grid.ColumnSpan="3" IsIndeterminate="True" Height="3" Margin="0,12,0,0"
-                         Visibility="{Binding IsApplying, Converter={StaticResource BoolToVis}}"/>
-        </Grid>
+                <ProgressBar Grid.Row="1" Grid.ColumnSpan="3" IsIndeterminate="True" Height="3" Margin="0,12,0,0"
+                             Visibility="{Binding IsApplying, Converter={StaticResource BoolToVis}}"/>
+            </Grid>
+        </Border>
 
         <Grid Grid.Row="2" IsEnabled="{Binding IsApplying, Converter={StaticResource InverseBool}}">
             <Grid.ColumnDefinitions>
@@ -94,7 +96,7 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="Profiles" Style="{StaticResource TextSubtitle}"/>
-                        <TextBox Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}" Margin="0,10,0,0"
+                        <TextBox Tag="New profile name" Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}" Margin="0,10,0,0"
                                  AutomationProperties.Name="New hosts profile name"
                                  ToolTip="Optional name for a new profile (must be unique). Enter saves the current hosts file as a profile; the name is also used for a single imported file.">
                             <TextBox.InputBindings>
@@ -115,7 +117,7 @@
                         </UniformGrid>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-                        <Button Content="Delete" Style="{StaticResource DangerButton}" Command="{Binding DeleteSelectedProfileCommand}"
+                        <Button Content="Delete" HorizontalAlignment="Left" MinWidth="86" Style="{StaticResource DangerButton}" Command="{Binding DeleteSelectedProfileCommand}"
                                 ToolTip="Delete the selected profile (does not touch the hosts file)"/>
                     </StackPanel>
                     <Grid>
@@ -125,7 +127,7 @@
                                 <DataTemplate>
                                     <StackPanel>
                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding UpdatedLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>
+                                        <TextBlock Text="{Binding UpdatedLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
                                     </StackPanel>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
@@ -163,7 +165,7 @@
                             </StackPanel>
                             <TextBox Grid.Row="2" Text="{Binding SelectedProfile.Content, UpdateSourceTrigger=PropertyChanged}"
                                      AutomationProperties.Name="Hosts profile content"
-                                     AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" FontFamily="Consolas"
+                                     AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" FontFamily="{StaticResource MonoFont}"
                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                      Margin="0,8,0,0"
                                      ToolTip="One entry per line: IP address, then one or more hostnames. Lines starting with # are comments."/>
@@ -191,7 +193,7 @@
                         <TextBox Text="{Binding ChangeDetails, Mode=OneWay}" IsReadOnly="True"
                                  Visibility="{Binding ChangeDetails, Converter={StaticResource NullToVis}}"
                                  AutomationProperties.Name="Proposed hosts changes"
-                                 AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas"
+                                 AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="{StaticResource MonoFont}"
                                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
                     </DockPanel>
                 </TabItem>
@@ -199,7 +201,7 @@
                     <Border Style="{StaticResource Card}" Margin="0,12,0,0">
                         <TextBox Text="{Binding CurrentHosts, Mode=OneWay}" IsReadOnly="True"
                                  AutomationProperties.Name="Loaded hosts file"
-                                 AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas"
+                                 AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="{StaticResource MonoFont}"
                                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                  ToolTip="Contents at the last successful load. Choose Reload hosts (F5) to check for updates."/>
                     </Border>

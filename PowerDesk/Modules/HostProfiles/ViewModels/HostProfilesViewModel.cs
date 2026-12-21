@@ -397,7 +397,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
     {
         var profile = SelectedProfile;
         if (profile is null) return;
-        if (!_confirm.Confirm($"Delete hosts profile '{profile.Name}'?\n\nThis does not change the Windows hosts file.", "Delete hosts profile", destructive: true))
+        if (!_confirm.Confirm($"Delete hosts profile '{profile.Name}'?\n\nThis does not change the Windows hosts file.", "Delete hosts profile", "Delete profile", destructive: true))
             return;
 
         var index = Profiles.IndexOf(profile);
@@ -466,7 +466,7 @@ public sealed partial class HostProfilesViewModel : ObservableObject
         if (!_confirm.Confirm(
                 $"Apply '{name}' to the Windows hosts file?\n\n{preview.Summary}\n" +
                 $"Current file · {CurrentHostsSummary}\nAfter apply · {summary.Label}{warning}\n\n{backupNote}",
-                "Apply hosts profile", destructive: true))
+                "Apply hosts profile", "Apply profile", destructive: true))
             return;
 
         IsApplying = true;
