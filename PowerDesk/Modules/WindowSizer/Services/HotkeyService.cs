@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using PowerDesk.Core.Logging;
 using PowerDesk.Core.Services;
@@ -9,157 +6,129 @@ using static PowerDesk.Modules.WindowSizer.Services.NativeMethods;
 
 namespace PowerDesk.Modules.WindowSizer.Services;
 
-/// <summary>Outcome of a RegisterAll pass. <see cref="Failures"/> carries a human-readable reason per binding.</summary>
-public sealed class HotkeyRegistrationResult
+internal interface IHotkeyHost
 {
-    public int Registered { get; init; }
-    public IReadOnlyList<(HotkeyBinding Binding, string Reason)> Failures { get; init; } = Array.Empty<(HotkeyBinding, string)>();
-    public bool AllOk => Failures.Count == 0;
+    bool Open(HwndSourceHook hook);
+    int? Register(int id, uint modifiers, uint key);
+    bool Unregister(int id);
+    void Close();
 }
 
-/// <summary>
-/// Wraps RegisterHotKey/WM_HOTKEY. A hidden message-only window owns the registrations.
-/// RegisterHotKey binds to the calling thread, so every OS call is marshalled onto the UI thread that created the
-/// window. The service raises <see cref="HotkeyPressed"/> on the UI thread.
-/// </summary>
-public sealed class HotkeyService : IDisposable
-{
-    private const int FirstId = 0x9000; // application hotkey ids must be in 0x0000..0xBFFF
+internal sealed record HotkeyRegistrationResult(int Registered, IReadOnlyList<(HotkeyBinding Binding, string Reason)> Failures);
 
-    private readonly ILogger _log;
-    private HwndSource? _source;
+internal sealed class HotkeyService(ILogger log, IHotkeyHost host) : IDisposable
+{
+    private const int FirstId = 0x9000;
+    private const int LastId = 0xBFFF;
     private readonly Dictionary<int, HotkeyBinding> _idToBinding = new();
     private int _nextId = FirstId;
     private bool _disposed;
 
     public event EventHandler<HotkeyBinding>? HotkeyPressed;
-
-    public HotkeyService(ILogger log) => _log = log;
-
     public int ActiveCount => _idToBinding.Count;
 
-    public void Initialize()
+    public HotkeyRegistrationResult RegisterAll(IEnumerable<HotkeyBinding> bindings, IEnumerable<LayoutPreset> layouts)
     {
-        if (_disposed) return;
+        var plan = WindowSizerLogic.PlanRegistrations(bindings, layouts);
+        var failures = plan.Invalid.ToList();
+        foreach (var dup in plan.Duplicates)
+        {
+            var existing = plan.ToRegister.First(b => WindowSizerLogic.SameChord(b, dup));
+            failures.Add((dup, $"Already assigned to {existing.ActionLabel}. Disable that binding first."));
+        }
+
         UiDispatcher.Invoke(() =>
         {
-            if (_source is not null) return;
-            try
-            {
-                var p = new HwndSourceParameters("PowerDesk.HotkeyHost")
-                {
-                    ParentWindow = HWND_MESSAGE,
-                    WindowStyle = 0,
-                    ExtendedWindowStyle = 0,
-                    PositionX = 0, PositionY = 0, Width = 0, Height = 0,
-                };
-                _source = new HwndSource(p);
-                _source.AddHook(WndProc);
-            }
+            if (_disposed) return;
+            UnregisterAllCore();
+            if (plan.ToRegister.Count == 0) return;
+            bool available;
+            try { available = host.Open(WndProc); }
             catch (Exception ex)
             {
-                // Fall back to a hidden (never shown) top-level window so hotkeys still work.
-                _log.Warn($"Message-only hotkey host failed ({ex.Message}); using hidden top-level window.");
+                log.Error("Hotkey host unavailable", ex);
+                host.Close();
+                available = false;
+            }
+
+            foreach (var b in plan.ToRegister)
+            {
+                if (!available)
+                {
+                    failures.Add((b, "Hotkey host unavailable. Try Re-apply."));
+                    continue;
+                }
+                if (_idToBinding.Count == LastId - FirstId + 1)
+                {
+                    failures.Add((b, "Too many active hotkeys."));
+                    continue;
+                }
+
+                // Avoid immediately recycling an ID while an old WM_HOTKEY can still be queued.
+                int id;
+                do
+                {
+                    id = _nextId;
+                    _nextId = id == LastId ? FirstId : id + 1;
+                } while (_idToBinding.ContainsKey(id));
+
                 try
                 {
-                    _source = new HwndSource(0, 0, 0, 0, 0, "PowerDesk.HotkeyHost", IntPtr.Zero);
-                    _source.AddHook(WndProc);
+                    var mods = WindowSizerLogic.NormalizeModifiers(b.Modifiers) | MOD_NOREPEAT;
+                    if (host.Register(id, mods, b.VirtualKey) is int error)
+                    {
+                        var reason = WindowSizerLogic.DescribeRegisterFailure(error);
+                        failures.Add((b, reason));
+                        log.Warn($"Hotkey register failed: {b.DisplayText} ({b.ActionLabel}): {reason}");
+                    }
+                    else _idToBinding.Add(id, b);
                 }
-                catch (Exception ex2)
+                catch (Exception ex)
                 {
-                    _log.Error("Hotkey host window could not be created", ex2);
-                    _source = null;
+                    failures.Add((b, "Registration failed. Try Re-apply."));
+                    log.Error($"Hotkey register threw for {b.DisplayText}", ex);
                 }
             }
         });
+        return new(ActiveCount, failures);
     }
 
-    public HotkeyRegistrationResult RegisterAll(IEnumerable<HotkeyBinding> bindings)
-    {
-        if (_disposed) return new HotkeyRegistrationResult();
-        var snapshot = new List<HotkeyBinding>(bindings);
-        HotkeyRegistrationResult result = new();
-        UiDispatcher.Invoke(() => result = RegisterAllCore(snapshot));
-        return result;
-    }
-
-    private HotkeyRegistrationResult RegisterAllCore(List<HotkeyBinding> bindings)
-    {
-        UnregisterAllCore();
-        if (_source is null) Initialize();
-        if (_source is null || _source.Handle == IntPtr.Zero)
-        {
-            var reason = "hotkey host window unavailable";
-            var all = new List<(HotkeyBinding, string)>();
-            foreach (var b in WindowSizerLogic.PlanRegistrations(bindings).ToRegister) all.Add((b, reason));
-            return new HotkeyRegistrationResult { Failures = all };
-        }
-
-        var plan = WindowSizerLogic.PlanRegistrations(bindings);
-        var failures = new List<(HotkeyBinding, string)>();
-        foreach (var dup in plan.Duplicates)
-        {
-            failures.Add((dup, "duplicate of another binding"));
-            _log.Warn($"Hotkey skipped (duplicate chord): {dup.DisplayText} ({dup.ActionLabel})");
-        }
-
-        foreach (var b in plan.ToRegister)
-        {
-            int id = _nextId++;
-            try
-            {
-                var mods = WindowSizerLogic.NormalizeModifiers(b.Modifiers) | MOD_NOREPEAT;
-                if (RegisterHotKey(_source.Handle, id, mods, b.VirtualKey))
-                {
-                    _idToBinding[id] = b;
-                }
-                else
-                {
-                    var reason = WindowSizerLogic.DescribeRegisterFailure(Marshal.GetLastWin32Error());
-                    failures.Add((b, reason));
-                    _log.Warn($"Hotkey register failed: {b.DisplayText} ({b.ActionLabel}): {reason}");
-                }
-            }
-            catch (Exception ex)
-            {
-                failures.Add((b, ex.Message));
-                _log.Error($"Hotkey register threw for {b.DisplayText}", ex);
-            }
-        }
-        return new HotkeyRegistrationResult { Registered = _idToBinding.Count, Failures = failures };
-    }
-
-    public void UnregisterAll()
-    {
-        if (_source is null) { _idToBinding.Clear(); return; }
-        try { UiDispatcher.Invoke(UnregisterAllCore); }
-        catch (Exception ex) { _log.Warn($"Hotkey unregister failed: {ex.Message}"); }
-    }
+    public void UnregisterAll() => UiDispatcher.Invoke(UnregisterAllCore);
 
     private void UnregisterAllCore()
     {
-        if (_source is not null && _source.Handle != IntPtr.Zero)
+        var ids = _idToBinding.Keys.ToArray();
+        _idToBinding.Clear();
+        bool failed = false;
+        foreach (var id in ids)
         {
-            foreach (var id in _idToBinding.Keys)
+            try { if (!host.Unregister(id)) failed = true; }
+            catch (Exception ex)
             {
-                try { UnregisterHotKey(_source.Handle, id); } catch { }
+                failed = true;
+                log.Warn($"Hotkey unregister failed: {ex.Message}");
             }
         }
-        _idToBinding.Clear();
-        _nextId = FirstId; // ids are free again; never let them creep past 0xBFFF over a long session
+        if (failed && !_disposed)
+        {
+            log.Warn("Could not unregister every hotkey. Closing the owning window.");
+            host.Close();
+        }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_HOTKEY)
+        if (!_disposed && msg == WM_HOTKEY &&
+            _idToBinding.TryGetValue(unchecked((int)wParam), out var binding) && binding.Enabled)
         {
-            int id = unchecked((int)wParam.ToInt64());
-            if (_idToBinding.TryGetValue(id, out var binding))
-            {
-                handled = true;
-                try { HotkeyPressed?.Invoke(this, binding); }
-                catch (Exception ex) { _log.Error("Hotkey handler", ex); }
-            }
+            var chord = unchecked((uint)lParam);
+            if (binding.VirtualKey != chord >> 16 ||
+                WindowSizerLogic.NormalizeModifiers(binding.Modifiers) != WindowSizerLogic.NormalizeModifiers(chord))
+                return IntPtr.Zero;
+
+            handled = true;
+            try { HotkeyPressed?.Invoke(this, binding); }
+            catch (Exception ex) { log.Error("Hotkey handler", ex); }
         }
         return IntPtr.Zero;
     }
@@ -168,20 +137,11 @@ public sealed class HotkeyService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try
-        {
-            UiDispatcher.Invoke(() =>
-            {
-                try { UnregisterAllCore(); } catch { }
-                if (_source is not null)
-                {
-                    try { _source.RemoveHook(WndProc); } catch { }
-                    try { _source.Dispose(); } catch { }
-                    _source = null;
-                }
-            });
-        }
-        catch (Exception ex) { _log.Warn($"Hotkey service dispose: {ex.Message}"); }
         HotkeyPressed = null;
+        UiDispatcher.Invoke(() =>
+        {
+            UnregisterAllCore();
+            host.Close();
+        });
     }
 }

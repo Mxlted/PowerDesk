@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.Json.Serialization;
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
+using PowerDesk.Modules.WindowSizer.Services;
 
 namespace PowerDesk.Modules.WindowSizer.Models;
 
@@ -10,10 +11,19 @@ namespace PowerDesk.Modules.WindowSizer.Models;
 public sealed partial class WindowInfo : ObservableObject
 {
     public IntPtr Handle { get; init; }
-    public string Title { get; init; } = string.Empty;
+    [ObservableProperty] private string _title = string.Empty;
     public string ProcessName { get; init; } = string.Empty;
     public string ExePath { get; init; } = string.Empty;
     public int ProcessId { get; init; }
+    public uint ThreadId { get; init; }
+    public long ProcessCreated { get; init; }
+    public string WindowClass { get; init; } = string.Empty;
+    public bool CanIdentify => Handle != IntPtr.Zero && ProcessId > 0 && ProcessId != Environment.ProcessId &&
+                               ThreadId != 0 && ProcessCreated > 0 && WindowClass.Length > 0;
+
+    internal IntPtr MonitorHandle { get; init; }
+    internal NativeMethods.RECT WorkArea { get; init; }
+    internal WindowSizerLogic.FrameInsets Insets { get; init; }
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Geometry))] private int _x;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Geometry))] private int _y;
@@ -28,7 +38,7 @@ public sealed partial class WindowInfo : ObservableObject
     public string Geometry => $"{Width} × {Height} @ {X},{Y}";
 
     /// <summary>Short state word for the grid; empty for a normal window.</summary>
-    public string StateLabel => IsMinimized ? "Min" : IsMaximized ? "Max" : string.Empty;
+    public string StateLabel => !CanIdentify ? "Unverified" : IsMinimized ? "Min" : IsMaximized ? "Max" : string.Empty;
 }
 
 public sealed class SizePreset
@@ -80,6 +90,10 @@ public sealed partial class HotkeyBinding : ObservableObject
     public uint Modifiers { get; set; } // MOD_ALT|MOD_CONTROL|etc
     public uint VirtualKey { get; set; }
     [ObservableProperty] private bool _enabled = true;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    private string _registrationStatus = string.Empty;
 
     public string DisplayText
     {

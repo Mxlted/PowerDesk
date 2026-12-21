@@ -194,7 +194,7 @@
                                     <DataGridTemplateColumn Header="" Width="Auto" MinWidth="58">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <shared:StartupCheckBox IsChecked="{Binding Enabled, Mode=OneWay}"
+                                                <shared:RequestCheckBox IsChecked="{Binding Enabled, Mode=OneWay}"
                                                           AutomationProperties.Name="Enabled at sign-in"
                                                           ToggleRequested="EnableToggle_Requested">
                                                     <CheckBox.Style>
@@ -208,7 +208,7 @@
                                                             </Style.Triggers>
                                                         </Style>
                                                     </CheckBox.Style>
-                                                </shared:StartupCheckBox>
+                                                </shared:RequestCheckBox>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>

@@ -154,8 +154,8 @@ public partial class SettingsPage : UserControl
             app.Status.Set("Could not save hotkey setting.", StatusKind.Error);
             return;
         }
-        app.WindowSizerModule?.ViewModel?.RefreshHotkeyRegistrations();
         app.Status.Set(app.Settings.GlobalHotkeysEnabled ? "Global hotkeys enabled." : "Global hotkeys disabled.", StatusKind.Info);
+        app.WindowSizerModule?.ViewModel.RefreshHotkeyRegistrations();
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)

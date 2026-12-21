@@ -13,7 +13,6 @@ using PowerDesk.Core.Services;
 using PowerDesk.Core.Storage;
 using PowerDesk.Modules.WindowSizer.Models;
 using PowerDesk.Modules.WindowSizer.Services;
-using static PowerDesk.Modules.WindowSizer.Services.NativeMethods;
 
 namespace PowerDesk.Modules.WindowSizer.ViewModels;
 
@@ -31,9 +30,13 @@ public sealed partial class WindowSizerViewModel : ObservableObject
 
     private bool _initialized;
     private bool _shutdown;
-    private bool _shellVisible = true;
-    private bool _refreshRunning;
+    private bool _shellVisible;
+    private bool _pageVisible;
+    private bool CanRefresh => _initialized && !_shutdown && _shellVisible && _pageVisible;
+    private Task _refreshTask = Task.CompletedTask;
+    private CancellationTokenSource? _scan;
     private bool _refreshQueued;
+    private bool _selectionExpired;
 
     public ObservableCollection<WindowInfo> Windows { get; } = new();
     public ObservableCollection<SizePreset> SizePresets { get; } = new();
@@ -43,12 +46,12 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     public WindowSizerSettings Settings { get; private set; } = new();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelection))]
+    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(CanEditGeometry), nameof(SelectionHint))]
     [NotifyCanExecuteChangedFor(nameof(ApplyGeometryCommand), nameof(ClearSelectionCommand),
         nameof(BringToFrontCommand), nameof(PinTopCommand), nameof(UnpinTopCommand), nameof(CenterCommand),
         nameof(SnapLeftCommand), nameof(SnapRightCommand), nameof(SnapTopCommand), nameof(SnapBottomCommand),
         nameof(MaximizeCommand), nameof(RestoreWindowCommand), nameof(NextMonitorCommand),
-        nameof(ApplySizePresetCommand), nameof(CaptureLayoutCommand))]
+        nameof(ApplySizePresetCommand), nameof(ApplyLayoutCommand), nameof(CaptureLayoutCommand))]
     private WindowInfo? _selectedWindow;
 
     [ObservableProperty] private int _editX;
@@ -78,7 +81,20 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasHotkeyWarning))]
     private string _hotkeyWarning = string.Empty;
 
+    [ObservableProperty] private string? _refreshWarning;
+    public int? LastWindowCount { get; private set; }
     public bool HasSelection => SelectedWindow is not null;
+    private bool CanManageSelection => SelectedWindow is { CanIdentify: true };
+    private bool CanApplyLayout => SelectedWindow is null ? !_selectionExpired : CanManageSelection;
+    public bool CanEditGeometry => SelectedWindow is { IsMinimized: false, CanIdentify: true };
+    public string SelectionHint => SelectedWindow switch
+    {
+        null when _selectionExpired => "The previous window is unavailable. Select a window to continue.",
+        null => "Pick a window from the list below.",
+        { CanIdentify: false } => "PowerDesk couldn’t verify the owner. Refresh before trying again.",
+        { IsMinimized: true } => "Restore this window to edit or capture its position.",
+        _ => SelectedWindow.Title,
+    };
     public bool HasHotkeyWarning => !string.IsNullOrEmpty(HotkeyWarning);
     public int ActiveHotkeyCount => _hotkeys.ActiveCount;
 
@@ -93,16 +109,21 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         RecentActionsService recent,
         IconService icons,
         AppSettings appSettings)
+        : this(log, storage, status, recent, appSettings, new Win32WindowApi(icons),
+               new Win32HotkeyHost(log), PathService.ModuleSettingsFile("WindowSizer")) { }
+
+    internal WindowSizerViewModel(ILogger log, JsonStorageService storage, StatusService status,
+        RecentActionsService recent, AppSettings appSettings, IWindowApi windows, IHotkeyHost hotkeys, string settingsPath)
     {
         _log = log;
         _storage = storage;
         _status = status;
         _recent = recent;
         _appSettings = appSettings;
-        _windows = new WindowService(icons);
-        _hotkeys = new HotkeyService(log);
+        _windows = new WindowService(windows);
+        _hotkeys = new HotkeyService(log, hotkeys);
         _hotkeys.HotkeyPressed += OnHotkeyPressed;
-        _settingsPath = PathService.ModuleSettingsFile("WindowSizer");
+        _settingsPath = settingsPath;
 
         // Application.Current is null under unit tests; fall back to the thread's dispatcher like UiDispatcher does.
         var dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
@@ -135,29 +156,29 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         AutoRefreshSeconds = Settings.AutoRefreshSeconds;
         _initialized = true;
 
-        try
-        {
-            _hotkeys.Initialize();
-            RefreshHotkeyRegistrations();
-        }
-        catch (Exception ex) { _log.Error("WindowSizer hotkey init", ex); }
+        RefreshHotkeyRegistrations();
 
         ApplyAutoRefresh();
         await RefreshAsync();
     }
 
-    public async Task ShutdownAsync()
+    internal void Stop()
     {
         if (_shutdown) return;
         _shutdown = true;
-        _refreshTimer.Stop();
+        StopRefresh();
         try
         {
             _hotkeys.HotkeyPressed -= OnHotkeyPressed;
-            _hotkeys.UnregisterAll();
             _hotkeys.Dispose();
         }
         catch (Exception ex) { _log.Warn($"WindowSizer hotkey shutdown: {ex.Message}"); }
+    }
+
+    public async Task ShutdownAsync()
+    {
+        if (_shutdown) return;
+        Stop();
         if (_initialized) await SaveAsync();
     }
 
@@ -182,6 +203,13 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     partial void OnSelectedWindowChanged(WindowInfo? value)
     {
         if (value is null) return;
+        _selectionExpired = false;
+        UpdateEditor(value);
+    }
+
+    private void UpdateEditor(WindowInfo value)
+    {
+        if (value.IsMinimized) return;
         EditX = value.X;
         EditY = value.Y;
         EditWidth = value.Width;
@@ -197,213 +225,227 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     private void ApplyAutoRefresh()
     {
         _refreshTimer.Stop();
-        if (_shutdown || AutoRefreshSeconds <= 0 || !_shellVisible) return;
+        if (!CanRefresh || AutoRefreshSeconds <= 0) return;
         _refreshTimer.Interval = TimeSpan.FromSeconds(AutoRefreshSeconds);
         _refreshTimer.Start();
     }
 
-    /// <summary>Pause/resume polling based on shell visibility (called by MainWindow).</summary>
-    public void OnShellVisibilityChanged(bool visible)
+    public void OnShellVisibilityChanged(bool visible) => UpdateVisibility(visible, _pageVisible);
+    public void OnPageVisibilityChanged(bool visible) => UpdateVisibility(_shellVisible, visible);
+
+    private void UpdateVisibility(bool shell, bool page)
     {
-        _shellVisible = visible;
-        if (!_initialized || _shutdown) return;
-        if (visible) { ApplyAutoRefresh(); QueueRefresh(); }
-        else _refreshTimer.Stop();
+        bool wasVisible = CanRefresh;
+        _shellVisible = shell;
+        _pageVisible = page;
+        if (wasVisible == CanRefresh) return;
+        if (!CanRefresh) StopRefresh();
+        else
+        {
+            ApplyAutoRefresh();
+            QueueRefresh();
+        }
     }
 
-    // ---------- refresh ----------
-
-    /// <summary>Kick off a refresh without awaiting it; coalesces if one is already running.</summary>
-    public void Refresh() => QueueRefresh();
-
-    /// <summary>
-    /// Background refresh (timer ticks, post-action reloads). Deliberately does not raise
-    /// <see cref="IsBusy"/>: enumeration takes a few milliseconds, and flashing the progress bar
-    /// every two seconds made the list look permanently unsettled.
-    /// </summary>
-    private void QueueRefresh()
+    private void StopRefresh()
     {
-        _ = RefreshCoreAsync(showBusy: false);
+        _refreshTimer.Stop();
+        _refreshQueued = false;
+        _scan?.Cancel();
+        IsBusy = false;
     }
 
-    /// <summary>Explicit refresh (button / F5): shows the busy indicator so the click has visible feedback.</summary>
+    // Coalesce ticks and clicks. Only an explicit refresh shows the progress bar.
+    private void QueueRefresh() => _ = RefreshCoreAsync(showBusy: false);
+
     [RelayCommand]
     public Task RefreshAsync() => RefreshCoreAsync(showBusy: true);
 
-    private async Task RefreshCoreAsync(bool showBusy)
+    private Task RefreshCoreAsync(bool showBusy)
     {
-        if (_shutdown) return;
-        if (_refreshRunning) { _refreshQueued = true; return; }
-        _refreshRunning = true;
+        if (!CanRefresh) return Task.CompletedTask;
         if (showBusy) IsBusy = true;
-        try
-        {
-            do
-            {
-                _refreshQueued = false;
-                var self = GetShellHwnd();
-                var current = await Task.Run(() => _windows.EnumerateWindows(self));
-                UiDispatcher.Invoke(() => MergeWindows(current));
-            }
-            while (_refreshQueued && !_shutdown);
-        }
-        catch (Exception ex) { _log.Error("WindowSizer refresh", ex); }
-        finally
-        {
-            _refreshRunning = false;
-            IsBusy = false;
-        }
+        if (!_refreshTask.IsCompleted) _refreshQueued = true;
+        else _refreshTask = RefreshLoopAsync();
+        return _refreshTask;
     }
 
-    /// <summary>Diff the enumeration into <see cref="Windows"/> in place so the DataGrid selection doesn't blink.</summary>
+    private async Task RefreshLoopAsync()
+    {
+        do
+        {
+            _refreshQueued = false;
+            using var scan = new CancellationTokenSource();
+            _scan = scan;
+            try
+            {
+                var current = await Task.Run(() => _windows.EnumerateWindows(scan.Token), scan.Token);
+                if (!scan.IsCancellationRequested && CanRefresh)
+                {
+                    MergeWindows(current);
+                    LastWindowCount = Windows.Count;
+                    RefreshWarning = null;
+                }
+            }
+            catch (Exception) when (scan.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                _log.Error("WindowSizer refresh", ex);
+                MergeWindows([]);
+                LastWindowCount = null;
+                IsWindowListEmpty = false;
+                RefreshWarning = "Couldn’t read the window list. Choose Refresh to try again.";
+            }
+            finally { _scan = null; }
+        } while (_refreshQueued && CanRefresh);
+        IsBusy = false;
+    }
+
     private void MergeWindows(List<WindowInfo> current)
     {
-        var keep = new HashSet<IntPtr>(current.Select(c => c.Handle));
+        var pending = new Dictionary<IntPtr, WindowInfo>();
+        foreach (var w in current) pending[w.Handle] = w;
+
         for (int i = Windows.Count - 1; i >= 0; i--)
-            if (!keep.Contains(Windows[i].Handle)) Windows.RemoveAt(i);
-
-        var byHandle = new Dictionary<IntPtr, WindowInfo>(Windows.Count);
-        foreach (var w in Windows) byHandle[w.Handle] = w;
-
-        foreach (var w in current)
         {
-            if (!byHandle.TryGetValue(w.Handle, out var existing)) { Windows.Add(w); continue; }
-            existing.X = w.X; existing.Y = w.Y;
-            existing.Width = w.Width; existing.Height = w.Height;
-            existing.IsTopmost = w.IsTopmost; existing.Monitor = w.Monitor;
-            existing.IsMinimized = w.IsMinimized; existing.IsMaximized = w.IsMaximized;
-            if (existing.Icon is null && w.Icon is not null) existing.Icon = w.Icon;
-        }
+            var row = Windows[i];
+            if (!pending.TryGetValue(row.Handle, out var fresh) || !WindowSizerLogic.SameWindow(row, fresh))
+            {
+                if (SelectedWindow == row) ExpireSelection();
+                Windows.RemoveAt(i);
+                continue;
+            }
+            pending.Remove(row.Handle);
 
-        // The DataGrid clears SelectedItem when the row disappears, but only if it is bound; be explicit.
-        if (SelectedWindow is not null && !keep.Contains(SelectedWindow.Handle)) SelectedWindow = null;
+            // Follow external moves until the user starts editing the numbers.
+            bool updateEditor = SelectedWindow == row && (row.IsMinimized ||
+                (EditX, EditY, EditWidth, EditHeight) == (row.X, row.Y, row.Width, row.Height));
+            row.Title = fresh.Title;
+            row.X = fresh.X; row.Y = fresh.Y;
+            row.Width = fresh.Width; row.Height = fresh.Height;
+            row.IsTopmost = fresh.IsTopmost; row.Monitor = fresh.Monitor;
+            row.IsMinimized = fresh.IsMinimized; row.IsMaximized = fresh.IsMaximized;
+            row.Icon ??= fresh.Icon;
+            if (SelectedWindow == row)
+            {
+                if (updateEditor) UpdateEditor(row);
+                OnPropertyChanged(nameof(SelectionHint));
+                OnPropertyChanged(nameof(CanEditGeometry));
+                ApplyGeometryCommand.NotifyCanExecuteChanged();
+                CaptureLayoutCommand.NotifyCanExecuteChanged();
+            }
+        }
+        foreach (var w in pending.Values) Windows.Add(w);
         IsWindowListEmpty = Windows.Count == 0;
     }
 
     // ---------- selection actions ----------
 
-    /// <summary>Validates the selection still points at a live window; reports and refreshes otherwise.</summary>
-    private bool TryGetTarget(out IntPtr hWnd, out WindowInfo info)
+    private void RunSelected(Func<WindowInfo, WindowOutcome> action, string message, string? recent = null)
     {
-        hWnd = IntPtr.Zero;
-        info = null!;
-        if (SelectedWindow is null) { _status.Set("Select a window first.", StatusKind.Warning); return false; }
-        if (!_windows.IsAlive(SelectedWindow.Handle))
-        {
-            _status.Set($"\"{SelectedWindow.Title}\" has closed.", StatusKind.Warning);
-            QueueRefresh();
-            return false;
-        }
-        info = SelectedWindow;
-        hWnd = info.Handle;
-        return true;
+        if (SelectedWindow is not { } w) { _status.Set("Select a window first.", StatusKind.Warning); return; }
+        RunAction(w, action, message, recent is null ? null : $"{recent}: {w.Title}");
     }
 
-    private void ReportAction(bool ok, string successMessage, string? recentText = null)
+    private void RunAction(WindowInfo target, Func<WindowInfo, WindowOutcome> action, string success, string? recent)
     {
-        if (ok)
+        if (_shutdown) return;
+        WindowOutcome result;
+        try { result = action(target); }
+        catch (Exception ex)
         {
-            if (recentText is not null) _recent.Add("WindowSizer", recentText);
-            _status.Set(successMessage, StatusKind.Success);
+            _log.Error("WindowSizer action", ex);
+            result = WindowOutcome.Refused;
         }
+
+        if (result == WindowOutcome.Success)
+        {
+            if (recent is not null) _recent.Add("WindowSizer", recent);
+            _status.Set(success, StatusKind.Success);
+        }
+        else if (result == WindowOutcome.Unavailable) TargetUnavailable(target);
         else
         {
-            _status.Set("Windows refused that action (the window may be gone, hung, or elevated).", StatusKind.Warning);
+            var reason = result switch
+            {
+                WindowOutcome.Minimized => "Restore the window before editing its position.",
+                WindowOutcome.NoOtherMonitor => "Only one monitor is connected.",
+                WindowOutcome.BoundsMismatch => "The window didn’t reach the requested size or position. Check its current bounds.",
+                _ => "Windows couldn’t complete the action. The window may be elevated or unresponsive.",
+            };
+            _status.Set(reason, StatusKind.Warning);
         }
+        _scan?.Cancel();
         QueueRefresh();
+    }
+
+    private void TargetUnavailable(WindowInfo target)
+    {
+        if (SelectedWindow == target || (SelectedWindow is null && Windows.Contains(target))) ExpireSelection();
+        _status.Set("The window closed, changed owners or could not be verified. Select it again.", StatusKind.Warning);
+    }
+
+    private void ExpireSelection()
+    {
+        // Losing the row is different from deliberately clearing it to use a layout's process match.
+        _selectionExpired = true;
+        SelectedWindow = null;
+        OnPropertyChanged(nameof(SelectionHint));
+        ApplyLayoutCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(HasSelection))]
     private void ClearSelection() => SelectedWindow = null;
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
+    [RelayCommand(CanExecute = nameof(CanEditGeometry))]
     private void ApplyGeometry()
     {
-        if (!TryGetTarget(out var h, out var w)) return;
         if (EditWidth < WindowSizerLogic.MinWindowSize || EditHeight < WindowSizerLogic.MinWindowSize)
         {
             _status.Set($"Width and height must be {WindowSizerLogic.MinWindowSize} or larger.", StatusKind.Warning);
             return;
         }
-        var ok = _windows.MoveAndResize(h, EditX, EditY, EditWidth, EditHeight);
-        ReportAction(ok, "Window resized.", $"Resize: {w.Title} → {EditWidth}×{EditHeight} @ {EditX},{EditY}");
+        RunSelected(w => _windows.MoveAndResize(w, EditX, EditY, EditWidth, EditHeight, allowMinimized: false),
+            "Window resized.", $"Resize to {EditWidth}×{EditHeight} @ {EditX},{EditY}");
     }
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void BringToFront()
-    {
-        if (!TryGetTarget(out var h, out _)) return;
-        ReportAction(_windows.BringToFront(h), "Window brought to front.");
-    }
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
+    private void BringToFront() => RunSelected(_windows.BringToFront, "Window brought to front.");
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void PinTop()
-    {
-        if (!TryGetTarget(out var h, out var w)) return;
-        ReportAction(_windows.SetTopmost(h, true), "Window pinned on top.", $"Pinned topmost: {w.Title}");
-    }
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
+    private void PinTop() => RunSelected(w => _windows.SetTopmost(w, true), "Window pinned on top.", "Pinned topmost");
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void UnpinTop()
-    {
-        if (!TryGetTarget(out var h, out var w)) return;
-        ReportAction(_windows.SetTopmost(h, false), "Window unpinned.", $"Unpinned: {w.Title}");
-    }
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
+    private void UnpinTop() => RunSelected(w => _windows.SetTopmost(w, false), "Window unpinned.", "Unpinned");
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void Center()
-    {
-        if (!TryGetTarget(out var h, out var w)) return;
-        ReportAction(_windows.Center(h), "Window centered.", $"Centered: {w.Title}");
-    }
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
+    private void Center() => RunSelected(_windows.Center, "Window centered.", "Centered");
 
-    [RelayCommand(CanExecute = nameof(HasSelection))] private void SnapLeft()   => SnapSelected(WindowService.SnapEdge.Left,   "Snapped left.");
-    [RelayCommand(CanExecute = nameof(HasSelection))] private void SnapRight()  => SnapSelected(WindowService.SnapEdge.Right,  "Snapped right.");
-    [RelayCommand(CanExecute = nameof(HasSelection))] private void SnapTop()    => SnapSelected(WindowService.SnapEdge.Top,    "Snapped top.");
-    [RelayCommand(CanExecute = nameof(HasSelection))] private void SnapBottom() => SnapSelected(WindowService.SnapEdge.Bottom, "Snapped bottom.");
+    [RelayCommand(CanExecute = nameof(CanManageSelection))] private void SnapLeft()   => SnapSelected(WindowService.SnapEdge.Left,   "Snapped left.");
+    [RelayCommand(CanExecute = nameof(CanManageSelection))] private void SnapRight()  => SnapSelected(WindowService.SnapEdge.Right,  "Snapped right.");
+    [RelayCommand(CanExecute = nameof(CanManageSelection))] private void SnapTop()    => SnapSelected(WindowService.SnapEdge.Top,    "Snapped top.");
+    [RelayCommand(CanExecute = nameof(CanManageSelection))] private void SnapBottom() => SnapSelected(WindowService.SnapEdge.Bottom, "Snapped bottom.");
 
-    private void SnapSelected(WindowService.SnapEdge edge, string message)
-    {
-        if (!TryGetTarget(out var h, out var w)) return;
-        ReportAction(_windows.Snap(h, edge), message, $"Snap {edge.ToString().ToLowerInvariant()}: {w.Title}");
-    }
+    private void SnapSelected(WindowService.SnapEdge edge, string message) =>
+        RunSelected(w => _windows.Snap(w, edge), message, $"Snap {edge.ToString().ToLowerInvariant()}");
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void Maximize()
-    {
-        if (!TryGetTarget(out var h, out _)) return;
-        ReportAction(_windows.Maximize(h), "Window maximized.");
-    }
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
+    private void Maximize() => RunSelected(_windows.Maximize, "Window maximized.");
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void RestoreWindow()
-    {
-        if (!TryGetTarget(out var h, out _)) return;
-        ReportAction(_windows.Restore(h), "Window restored.");
-    }
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
+    private void RestoreWindow() => RunSelected(_windows.Restore, "Window restored.");
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void NextMonitor()
-    {
-        if (!TryGetTarget(out var h, out var w)) return;
-        if (_windows.EnumerateMonitorWorkAreas().Count <= 1)
-        {
-            _status.Set("Only one monitor is connected.", StatusKind.Info);
-            return;
-        }
-        ReportAction(_windows.MoveToNextMonitor(h), "Moved to next monitor.", $"Next monitor: {w.Title}");
-    }
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
+    private void NextMonitor() => RunSelected(_windows.MoveToNextMonitor, "Moved to next monitor.", "Next monitor");
 
     // ---------- size presets ----------
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
+    [RelayCommand(CanExecute = nameof(CanManageSelection))]
     private void ApplySizePreset(SizePreset? preset)
     {
         preset ??= SelectedSizePreset;
         if (preset is null) { _status.Set("Pick a size preset.", StatusKind.Warning); return; }
-        if (!TryGetTarget(out var h, out var w)) return;
-        var ok = _windows.MoveAndResize(h, w.X, w.Y, preset.Width, preset.Height);
-        ReportAction(ok, $"Applied {preset}.", $"Preset: {preset} on {w.Title}");
+        RunSelected(w => _windows.Resize(w, preset.Width, preset.Height), $"Applied {preset}.", $"Preset: {preset}");
     }
 
     [RelayCommand]
@@ -451,19 +493,21 @@ public sealed partial class WindowSizerViewModel : ObservableObject
 
     // ---------- layouts ----------
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
+    [RelayCommand(CanExecute = nameof(CanEditGeometry))]
     private async Task CaptureLayoutAsync()
     {
-        if (!TryGetTarget(out var h, out var w)) return;
-        // Read the live geometry rather than the last refresh so the capture is exact.
-        var bounds = _windows.GetVisibleBounds(h);
-        int x = bounds.Width > 0 ? bounds.Left : w.X;
-        int y = bounds.Width > 0 ? bounds.Top : w.Y;
-        int width = bounds.Width > 0 ? bounds.Width : w.Width;
-        int height = bounds.Height > 0 ? bounds.Height : w.Height;
-        if (width < WindowSizerLogic.MinWindowSize || height < WindowSizerLogic.MinWindowSize)
+        if (_shutdown || SelectedWindow is not { } selected) return;
+        var w = _windows.Current(selected);
+        if (w is null)
+        {
+            TargetUnavailable(selected);
+            QueueRefresh();
+            return;
+        }
+        if (w.IsMinimized || w.Width < WindowSizerLogic.MinWindowSize || w.Height < WindowSizerLogic.MinWindowSize)
         {
             _status.Set("That window is minimized or too small to capture.", StatusKind.Warning);
+            QueueRefresh();
             return;
         }
 
@@ -471,38 +515,37 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         var preset = new LayoutPreset
         {
             Name = name,
-            X = x, Y = y, Width = width, Height = height,
+            X = w.X, Y = w.Y, Width = w.Width, Height = w.Height,
             TargetProcessName = w.ProcessName,
         };
         LayoutPresets.Add(preset);
+        RefreshLayoutHotkeys();
         SelectedLayoutPreset = preset;
         NewLayoutName = string.Empty;
         if (!await SaveAsync()) return;
         _status.Set("Layout captured.", StatusKind.Success);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanApplyLayout))]
     private void ApplyLayout(LayoutPreset? preset)
     {
         preset ??= SelectedLayoutPreset;
         if (preset is null) { _status.Set("Pick a layout.", StatusKind.Warning); return; }
+        if (_selectionExpired)
+        {
+            _status.Set("Select a window again before applying this layout.", StatusKind.Warning);
+            return;
+        }
 
         var target = WindowSizerLogic.ResolveLayoutTarget(preset, SelectedWindow, Windows);
         if (target is null)
         {
             _status.Set(string.IsNullOrEmpty(preset.TargetProcessName)
                 ? "Select a window to apply this layout to."
-                : $"No open window from \"{preset.TargetProcessName}\" — select a window instead.", StatusKind.Warning);
+                : $"Select a window. This layout needs exactly one open window from \"{preset.TargetProcessName}\" to choose automatically.", StatusKind.Warning);
             return;
         }
-        if (!_windows.IsAlive(target.Handle))
-        {
-            _status.Set($"\"{target.Title}\" has closed.", StatusKind.Warning);
-            QueueRefresh();
-            return;
-        }
-        var ok = _windows.MoveAndResize(target.Handle, preset.X, preset.Y, preset.Width, preset.Height);
-        ReportAction(ok, $"Applied layout {preset.Name}.", $"Layout: {preset.Name} → {target.Title}");
+        RunAction(target, w => ApplyLayoutTo(w, preset), $"Applied layout {preset.Name}.", $"Layout: {preset.Name} → {target.Title}");
     }
 
     [RelayCommand]
@@ -512,6 +555,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         if (preset is null) { _status.Set("Pick a layout to remove.", StatusKind.Warning); return; }
         if (!LayoutPresets.Remove(preset)) return;
         if (SelectedLayoutPreset == preset) SelectedLayoutPreset = null;
+        RefreshLayoutHotkeys();
         if (!await SaveAsync()) return;
         _status.Set("Layout removed.", StatusKind.Info);
     }
@@ -525,9 +569,9 @@ public sealed partial class WindowSizerViewModel : ObservableObject
             _status.Set("A hotkey needs at least one modifier and a key.", StatusKind.Warning);
             return;
         }
-        if (HasConflict(binding))
+        if (FindConflict(binding) is { } existing)
         {
-            _status.Set("That hotkey is already bound.", StatusKind.Warning);
+            _status.Set($"{binding.DisplayText} is already assigned to {existing.ActionLabel}.", StatusKind.Warning);
             return;
         }
         Hotkeys.Add(binding);
@@ -540,7 +584,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     /// <summary>Flip Enabled, persist, and rewire registrations so the OS-level hotkey actually goes away.</summary>
     public async Task SetHotkeyEnabledAsync(HotkeyBinding binding, bool enabled)
     {
-        if (binding is null || binding.Enabled == enabled) return;
+        if (_shutdown || !Hotkeys.Contains(binding) || binding.Enabled == enabled) return;
         binding.Enabled = enabled;
         RefreshHotkeyRegistrations();
         if (!await SaveAsync()) return;
@@ -549,8 +593,8 @@ public sealed partial class WindowSizerViewModel : ObservableObject
                         StatusKind.Info);
     }
 
-    public bool HasConflict(HotkeyBinding candidate) =>
-        Hotkeys.Any(h => h.Id != candidate.Id && WindowSizerLogic.SameChord(h, candidate));
+    private HotkeyBinding? FindConflict(HotkeyBinding candidate) =>
+        Hotkeys.FirstOrDefault(h => WindowSizerLogic.SameChord(h, candidate));
 
     [RelayCommand]
     private async Task RemoveHotkeyAsync(HotkeyBinding? binding)
@@ -564,111 +608,83 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         _status.Set($"Hotkey removed: {binding.DisplayText}", StatusKind.Info);
     }
 
+    private void RefreshLayoutHotkeys()
+    {
+        if (Hotkeys.Any(h => h.Action == HotkeyAction.ApplyLayoutPreset)) RefreshHotkeyRegistrations();
+    }
+
     public void RefreshHotkeyRegistrations()
     {
+        if (_shutdown || !_initialized) return;
         try
         {
-            if (_shutdown) return;
             if (!_appSettings.GlobalHotkeysEnabled)
             {
                 _hotkeys.UnregisterAll();
+                foreach (var b in Hotkeys) b.RegistrationStatus = b.Enabled ? "Off in Settings" : "Disabled";
                 HotkeyStatusText = "Off";
                 HotkeyWarning = "Global hotkeys are turned off in Settings.";
-                OnPropertyChanged(nameof(ActiveHotkeyCount));
                 return;
             }
 
-            var result = _hotkeys.RegisterAll(Hotkeys);
-            int wanted = Hotkeys.Count(h => h.Enabled);
-            HotkeyStatusText = $"{result.Registered} of {wanted} active";
-            OnPropertyChanged(nameof(ActiveHotkeyCount));
-
-            if (result.AllOk)
+            var result = _hotkeys.RegisterAll(Hotkeys, LayoutPresets);
+            HotkeyStatusText = $"{result.Registered} of {Hotkeys.Count(h => h.Enabled)} active";
+            var errors = result.Failures.ToDictionary(f => f.Binding, f => f.Reason);
+            foreach (var b in Hotkeys)
+                b.RegistrationStatus = b.Enabled ? errors.GetValueOrDefault(b, "Active") : "Disabled";
+            if (result.Failures.Count == 0)
             {
                 HotkeyWarning = string.Empty;
                 return;
             }
 
             var first = result.Failures[0];
-            var detail = result.Failures.Count == 1
-                ? $"{first.Binding.DisplayText}: {first.Reason}."
-                : $"{first.Binding.DisplayText}: {first.Reason} (+{result.Failures.Count - 1} more).";
-            HotkeyWarning = $"{result.Failures.Count} hotkey(s) not registered — {detail}";
-            _status.Set($"Hotkey not registered — {detail}", StatusKind.Warning);
+            HotkeyWarning = $"{first.Binding.DisplayText}: {first.Reason.TrimEnd('.')}. " +
+                "Check each binding below. Resolve conflicts and choose Re-apply.";
+            _status.Set($"{HotkeyStatusText}. Check WindowSizer → Hotkeys for details.", StatusKind.Warning);
         }
         catch (Exception ex)
         {
             _log.Error("Hotkey registration", ex);
+            HotkeyStatusText = $"{ActiveHotkeyCount} active";
+            foreach (var b in Hotkeys.Where(b => b.Enabled)) b.RegistrationStatus = "Registration uncertain";
             HotkeyWarning = "Hotkeys could not be registered. See logs.";
-            _status.Set("Hotkeys could not be registered. See logs.", StatusKind.Error);
+            _status.Set(HotkeyWarning, StatusKind.Error);
         }
+        finally { OnPropertyChanged(nameof(ActiveHotkeyCount)); }
     }
+
+    private WindowOutcome ApplyLayoutTo(WindowInfo w, LayoutPreset p) =>
+        _windows.MoveAndResize(w, p.X, p.Y, p.Width, p.Height);
 
     private void OnHotkeyPressed(object? sender, HotkeyBinding b)
     {
-        try
+        if (_shutdown || !_appSettings.GlobalHotkeysEnabled || !b.Enabled) return;
+        if (_windows.Foreground() is not { } fg) return;
+        RunAction(fg, w => b.Action switch
         {
-            // Hotkeys act on the current foreground window, not the WindowSizer selection.
-            var fg = GetForegroundWindowSafe();
-            if (fg == IntPtr.Zero) return;
-            if (!_windows.CanManageWindow(fg, GetShellHwnd())) return;
-            bool ok = b.Action switch
-            {
-                HotkeyAction.SnapLeft   => _windows.Snap(fg, WindowService.SnapEdge.Left),
-                HotkeyAction.SnapRight  => _windows.Snap(fg, WindowService.SnapEdge.Right),
-                HotkeyAction.SnapTop    => _windows.Snap(fg, WindowService.SnapEdge.Top),
-                HotkeyAction.SnapBottom => _windows.Snap(fg, WindowService.SnapEdge.Bottom),
-                HotkeyAction.Center     => _windows.Center(fg),
-                HotkeyAction.Maximize   => _windows.Maximize(fg),
-                HotkeyAction.ApplyLayoutPreset => ApplyLayoutByName(fg, b.LayoutPresetName),
-                _ => false,
-            };
-            if (ok) _recent.Add("WindowSizer", $"Hotkey: {b.ActionLabel} ({b.DisplayText})");
-            if (_shellVisible) QueueRefresh();
-        }
-        catch (Exception ex) { _log.Error("Hotkey action", ex); }
-    }
-
-    private bool ApplyLayoutByName(IntPtr hWnd, string? name)
-    {
-        var p = WindowSizerLogic.FindLayoutByName(LayoutPresets, name);
-        return p is not null && _windows.MoveAndResize(hWnd, p.X, p.Y, p.Width, p.Height);
-    }
-
-    private static IntPtr GetForegroundWindowSafe()
-    {
-        try { return GetForegroundWindow(); } catch { return IntPtr.Zero; }
-    }
-
-    private static IntPtr GetShellHwnd()
-    {
-        try
-        {
-            return Application.Current is App { Shell: { } shell }
-                ? new System.Windows.Interop.WindowInteropHelper(shell).Handle
-                : IntPtr.Zero;
-        }
-        catch
-        {
-            return IntPtr.Zero;
-        }
+            HotkeyAction.SnapLeft   => _windows.Snap(w, WindowService.SnapEdge.Left),
+            HotkeyAction.SnapRight  => _windows.Snap(w, WindowService.SnapEdge.Right),
+            HotkeyAction.SnapTop    => _windows.Snap(w, WindowService.SnapEdge.Top),
+            HotkeyAction.SnapBottom => _windows.Snap(w, WindowService.SnapEdge.Bottom),
+            HotkeyAction.Center     => _windows.Center(w),
+            HotkeyAction.Maximize   => _windows.Maximize(w),
+            HotkeyAction.ApplyLayoutPreset when WindowSizerLogic.FindLayoutByName(LayoutPresets, b.LayoutPresetName) is { } preset
+                => ApplyLayoutTo(w, preset),
+            _ => WindowOutcome.Refused,
+        }, $"Hotkey applied: {b.ActionLabel}.", $"Hotkey: {b.ActionLabel} ({b.DisplayText})");
     }
 
     /// <summary>Snap the current foreground window left or right. Used by the tray menu.</summary>
     public void InvokeForegroundSnap(bool left)
     {
-        try
+        if (_shutdown) return;
+        if (_windows.Foreground() is not { } fg)
         {
-            var fg = GetForegroundWindowSafe();
-            if (fg == IntPtr.Zero) { _status.Set("No foreground window to snap.", StatusKind.Warning); return; }
-            if (!_windows.CanManageWindow(fg, GetShellHwnd()))
-            {
-                _status.Set("Foreground window cannot be managed safely.", StatusKind.Warning);
-                return;
-            }
-            var ok = _windows.Snap(fg, left ? WindowService.SnapEdge.Left : WindowService.SnapEdge.Right);
-            ReportAction(ok, "Foreground window snapped.", $"Tray snap {(left ? "left" : "right")}: foreground window");
+            _status.Set("No verified foreground window to snap.", StatusKind.Warning);
+            return;
         }
-        catch (Exception ex) { _log.Error("Tray snap", ex); }
+        RunAction(fg, w => _windows.Snap(w, left ? WindowService.SnapEdge.Left : WindowService.SnapEdge.Right),
+            "Foreground window snapped.", $"Tray snap {(left ? "left" : "right")}: foreground window");
     }
 }

@@ -187,6 +187,16 @@ public sealed class WindowSizerTests
 
         Assert.Equal(new[] { a, b }, plan.ToRegister);
         Assert.Equal(new[] { dup }, plan.Duplicates);
+        Assert.Equal([noKey, noMods], plan.Invalid.Select(entry => entry.Binding));
+    }
+
+    [Fact]
+    public void NoRepeatByItselfCannotRegisterAnUnmodifiedKey()
+    {
+        var key = new HotkeyBinding { Modifiers = MOD_NOREPEAT, VirtualKey = 0x41 };
+        var plan = WindowSizerLogic.PlanRegistrations([key]);
+        Assert.Empty(plan.ToRegister);
+        Assert.Same(key, Assert.Single(plan.Invalid).Binding);
     }
 
     [Fact]
@@ -317,6 +327,17 @@ public sealed class WindowSizerTests
         Assert.Null(WindowSizerLogic.FindLayoutByName(presets, null));
     }
 
+    [Fact]
+    public void AmbiguousNames_NeverPickAnArbitraryWindowOrLayout()
+    {
+        var preset = new LayoutPreset { Name = "Home", TargetProcessName = "editor" };
+        var first = new WindowInfo { ProcessName = "Editor" };
+        var second = new WindowInfo { ProcessName = "editor" };
+        Assert.Null(WindowSizerLogic.ResolveLayoutTarget(preset, null, [first, second]));
+        Assert.Same(second, WindowSizerLogic.ResolveLayoutTarget(preset, second, [first, second]));
+        Assert.Null(WindowSizerLogic.FindLayoutByName([preset, new() { Name = "HOME" }], "home"));
+    }
+
     // ---------- settings ----------
 
     [Fact]
@@ -382,7 +403,11 @@ public sealed class WindowSizerTests
     [Fact]
     public void WindowInfo_GeometryAndStateLabel_NotifyWhenUnderlyingValuesChange()
     {
-        var w = new WindowInfo { Width = 100, Height = 100 };
+        var w = new WindowInfo
+        {
+            Handle = 1, ProcessId = 101, ProcessCreated = 12, ThreadId = 4, WindowClass = "Editor",
+            Width = 100, Height = 100,
+        };
         var changed = new List<string>();
         w.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? "");
 

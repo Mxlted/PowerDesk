@@ -66,7 +66,7 @@ public partial class DashboardPage : UserControl
         {
             if (app.WindowSizerModule is { } ws)
             {
-                StatWindows.Text = ws.ViewModel?.Windows?.Count.ToString() ?? "—";
+                StatWindows.Text = ws.ViewModel.LastWindowCount?.ToString() ?? "—";
                 StatHotkeys.Text = ws.ViewModel?.ActiveHotkeyCount.ToString() ?? "—";
             }
             if (app.StartupPilotModule is { } sp)

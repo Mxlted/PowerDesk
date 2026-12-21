@@ -25,6 +25,13 @@ internal static class WindowSizerLogic
     /// <summary>Minimum size we will ever ask Windows for, so a typo cannot collapse a window to nothing.</summary>
     public const int MinWindowSize = 50;
 
+    // A title can change on every keystroke. A handle can be reused even by another process.
+    public static bool SameWindow(WindowInfo expected, WindowInfo? current) =>
+        expected.CanIdentify && current is not null &&
+        expected.Handle == current.Handle && expected.ProcessId == current.ProcessId &&
+        expected.ThreadId == current.ThreadId && expected.ProcessCreated == current.ProcessCreated &&
+        expected.WindowClass == current.WindowClass;
+
     /// <summary>
     /// Computes the invisible-border insets between <paramref name="windowRect"/> (GetWindowRect) and
     /// <paramref name="frameRect"/> (DWMWA_EXTENDED_FRAME_BOUNDS). Returns <see cref="FrameInsets.Zero"/> when the
@@ -145,24 +152,42 @@ internal static class WindowSizerLogic
 
     // ---------- hotkeys ----------
 
-    public sealed record HotkeyPlan(IReadOnlyList<HotkeyBinding> ToRegister, IReadOnlyList<HotkeyBinding> Duplicates);
+    public sealed record HotkeyPlan(IReadOnlyList<HotkeyBinding> ToRegister, IReadOnlyList<HotkeyBinding> Duplicates,
+        IReadOnlyList<(HotkeyBinding Binding, string Reason)> Invalid);
 
     /// <summary>
     /// Decides which bindings should actually be registered with the OS: disabled or incomplete bindings are skipped,
     /// and a second binding with the same modifiers+key is reported as a duplicate instead of failing at the OS level.
     /// </summary>
-    public static HotkeyPlan PlanRegistrations(IEnumerable<HotkeyBinding> bindings)
+    public static HotkeyPlan PlanRegistrations(IEnumerable<HotkeyBinding> bindings, IEnumerable<LayoutPreset>? layouts = null)
     {
         var register = new List<HotkeyBinding>();
         var duplicates = new List<HotkeyBinding>();
+        var invalid = new List<(HotkeyBinding, string)>();
         var seen = new HashSet<(uint, uint)>();
         foreach (var b in bindings)
         {
-            if (b is null || !b.Enabled || b.VirtualKey == 0 || b.Modifiers == 0) continue;
+            if (b is null || !b.Enabled) continue;
+            if (b.VirtualKey is 0 or > 0xFE || NormalizeModifiers(b.Modifiers) == 0)
+            {
+                invalid.Add((b, "Choose a key and at least one modifier."));
+                continue;
+            }
+            if (!Enum.IsDefined(b.Action))
+            {
+                invalid.Add((b, "Unknown action. Record a new shortcut."));
+                continue;
+            }
+            if (b.Action == HotkeyAction.ApplyLayoutPreset &&
+                FindLayoutByName(layouts ?? [], b.LayoutPresetName) is null)
+            {
+                invalid.Add((b, "The layout is missing or its name is ambiguous."));
+                continue;
+            }
             if (!seen.Add((NormalizeModifiers(b.Modifiers), b.VirtualKey))) { duplicates.Add(b); continue; }
             register.Add(b);
         }
-        return new HotkeyPlan(register, duplicates);
+        return new HotkeyPlan(register, duplicates, invalid);
     }
 
     /// <summary>Strips MOD_NOREPEAT and anything outside the four real modifier bits so comparisons are stable.</summary>
@@ -187,18 +212,21 @@ internal static class WindowSizerLogic
     public static string ResolvePresetName(string? requested, int width, int height) =>
         string.IsNullOrWhiteSpace(requested) ? $"{width}×{height}" : requested.Trim();
 
-    /// <summary>Picks the window a layout should be applied to: the explicit selection wins, else the first window from the layout's process.</summary>
+    /// <summary>Only infer a target when the saved process name identifies one window.</summary>
     public static WindowInfo? ResolveLayoutTarget(LayoutPreset preset, WindowInfo? selected, IEnumerable<WindowInfo> windows)
     {
         if (selected is not null) return selected;
         if (string.IsNullOrEmpty(preset.TargetProcessName)) return null;
-        return windows.FirstOrDefault(w => string.Equals(w.ProcessName, preset.TargetProcessName, StringComparison.OrdinalIgnoreCase));
+        var matches = windows.Where(w => string.Equals(w.ProcessName, preset.TargetProcessName, StringComparison.OrdinalIgnoreCase))
+                             .Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     public static LayoutPreset? FindLayoutByName(IEnumerable<LayoutPreset> presets, string? name)
     {
         if (string.IsNullOrEmpty(name)) return null;
-        return presets.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        var matches = presets.Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     /// <summary>

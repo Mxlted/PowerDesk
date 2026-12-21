@@ -290,6 +290,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        // Reset can skip module persistence. Still release the hotkey host and stop any pending refresh.
+        WindowSizerModule?.ViewModel.Stop();
         ReleaseSingleInstance();
         base.OnExit(e);
     }

@@ -100,12 +100,8 @@ public partial class WindowSizerView : UserControl, INotifyPropertyChanged
                 VirtualKey = _recordedVk,
                 Enabled = true,
             };
-            if (_vm.HasConflict(binding))
-            {
-                App.Instance.Status.Set("That combination is already used.", StatusKind.Warning);
-                return;
-            }
             await _vm.AddHotkeyAsync(binding);
+            if (!_vm.Hotkeys.Contains(binding)) return;
             RecorderText = RecorderPrompt;
             _recordedVk = 0; _recordedModifiers = 0;
         }
@@ -130,17 +126,12 @@ public partial class WindowSizerView : UserControl, INotifyPropertyChanged
         }
     }
 
-    private async void HotkeyEnable_Click(object sender, RoutedEventArgs e)
+    private async void HotkeyEnable_Requested(object? sender, EventArgs e)
     {
         try
         {
-            if (sender is CheckBox cb && cb.DataContext is HotkeyBinding b)
-            {
-                bool target = cb.IsChecked == true;
-                // Keep the visual in sync with the model until we've committed. The VM is the source of truth.
-                cb.IsChecked = b.Enabled;
-                await _vm.SetHotkeyEnabledAsync(b, target);
-            }
+            if (sender is CheckBox { DataContext: HotkeyBinding b })
+                await _vm.SetHotkeyEnabledAsync(b, !b.Enabled);
         }
         catch (Exception ex)
         {

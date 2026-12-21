@@ -174,6 +174,7 @@ public partial class MainWindow : Window
         }
 
         _currentPage = id;
+        app.WindowSizerModule?.ViewModel.OnPageVisibilityChanged(page is not null && id == "WindowSizer");
         ToolMessage.Visibility = page is null ? Visibility.Visible : Visibility.Collapsed;
         ContentHost.Content = page;
         app.Settings.LastPage = id;
