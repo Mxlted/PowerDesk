@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using PowerDesk.Core.Models;
 using PowerDesk.Core.Services;
+using PowerDesk.Core.Storage;
 using UserControl = System.Windows.Controls.UserControl;
 using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
 using SelectionChangedEventArgs = System.Windows.Controls.SelectionChangedEventArgs;
@@ -30,6 +31,11 @@ public partial class SettingsPage : UserControl
 
         StartMinimizedBox.IsChecked = app.Settings.StartMinimized;
         TrayOnCloseBox.IsChecked = app.Settings.MinimizeToTrayOnClose;
+        if (!app.Tray.IsAvailable)
+        {
+            TrayWarning.Text = App.TrayWarning;
+            TrayWarning.Visibility = Visibility.Visible;
+        }
         RunAtStartupBox.DataContext = app.Settings;
         Loaded += (_, _) => RefreshStartupBox();
         GlobalHotkeysBox.IsChecked = app.Settings.GlobalHotkeysEnabled;
@@ -194,49 +200,34 @@ public partial class SettingsPage : UserControl
 
     private void ResetData_Click(object sender, RoutedEventArgs e)
     {
-        var result = MessageBox.Show(
-            Window.GetWindow(this) ?? App.Instance.Shell!,
-            "This permanently deletes all PowerDesk settings, presets, and history. " +
-            "PowerDesk will restart to load defaults.\n\nContinue?",
-            "Reset PowerDesk data",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-        if (result != MessageBoxResult.Yes) return;
         var app = App.Instance;
-        try
+        var owner = Window.GetWindow(this) ?? app.Shell!;
+        if (MessageBox.Show(owner,
+            "This permanently deletes every file in the PowerDesk data folder, including settings, " +
+            "presets, backups, history and logs. It also removes PowerDesk from Windows startup.\n\n" +
+            "PowerDesk will restart with default settings. Continue?",
+            "Reset PowerDesk data", MessageBoxButton.OKCancel, MessageBoxImage.Warning,
+            MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+
+        var result = RunAtStartupBox.IsEnabled
+            ? app.ResetData()
+            : new ResetResult(ResetState.Blocked, "Wait for the Windows startup setting to finish saving.");
+        if (!result.MustExit)
         {
-            // Replace in-memory settings with defaults BEFORE deleting files so any subsequent
-            // save (on shutdown, etc.) writes defaults rather than resurrecting old state.
-            app.Settings.Theme = AppTheme.Dark;
-            app.Settings.StartMinimized = false;
-            app.Settings.MinimizeToTrayOnClose = true;
-            app.Settings.GlobalHotkeysEnabled = true;
-            app.Settings.LastPage = "Dashboard";
-            // Run-at-startup is kept in sync with the registry; flip it off explicitly below.
-
-            // Best-effort: also wipe the registry "Run" entry so a reset really is a reset.
-            try { StartupRegistration.SetEnabled(false); } catch { }
-            app.Settings.RunAtWindowsStartup = false;
-
-            // Delete file contents but keep the folder so the running app remains writable.
-            foreach (var f in Directory.EnumerateFiles(PathService.Root, "*", SearchOption.AllDirectories))
-            {
-                try { File.Delete(f); } catch { }
-            }
-
-            app.Status.Set("Local data reset. Restarting…", StatusKind.Warning);
-            app.SkipShutdownPersistenceOnce();
-            // Relaunch so every module re-initializes from a clean slate. RelaunchSelf hands the
-            // single-instance lock over, so the new copy does not see "already running".
-            if (!app.RelaunchSelf(elevated: false))
-                app.Logger.Warn("Reset: relaunch could not be started; exiting instead.");
-            app.Shell?.ForceClose();
+            RefreshStartupBox();
+            ResetWarning.Text = result.Message;
+            ResetWarning.Visibility = Visibility.Visible;
+            app.Status.Set(result.Message, StatusKind.Error);
+            return;
         }
-        catch (Exception ex)
-        {
-            app.Logger.Error("Reset data", ex);
-            app.Status.Set("Reset failed. See logs.", StatusKind.Error);
-        }
+
+        if (result.State == ResetState.Incomplete)
+            MessageBox.Show(owner, result.Message + "\n\nPowerDesk will close to avoid restoring deleted data. " +
+                "Check the data folder before trying again.", "Reset incomplete", MessageBoxButton.OK, MessageBoxImage.Warning);
+        else if (app.RelaunchSelf(elevated: false) != RelaunchResult.Started)
+            MessageBox.Show(owner, "Local data was reset, but PowerDesk could not restart. " +
+                "Open PowerDesk again to load defaults.", "Restart required", MessageBoxButton.OK, MessageBoxImage.Warning);
+        app.Shell?.ForceClose();
     }
 
     private void RelaunchAdmin_Click(object sender, RoutedEventArgs e)

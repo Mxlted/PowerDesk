@@ -32,5 +32,7 @@ public sealed class WindowSizerModule(
     public UserControl CreateView() => new WindowSizerView(ViewModel);
 
     public Task InitializeAsync() => ViewModel.InitializeAsync();
-    public Task ShutdownAsync()   => ViewModel.ShutdownAsync();
+    public string? StartupWarning => ViewModel.RefreshWarning ?? ViewModel.RegistrationWarning;
+    public System.ComponentModel.INotifyPropertyChanged StartupWarningSource => ViewModel;
+    public Task ShutdownAsync(bool persist) => ViewModel.ShutdownAsync(persist);
 }

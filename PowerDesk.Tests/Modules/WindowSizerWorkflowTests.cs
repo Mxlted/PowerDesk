@@ -244,6 +244,11 @@ public sealed class WindowSizerWorkflowTests
     [Fact]
     public Task FailedScanClearsStaleTargetsAndCanRetry() => RunAsync(async f =>
     {
+        var counts = new List<int?>();
+        f.Vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(f.Vm.LastWindowCount)) counts.Add(f.Vm.LastWindowCount);
+        };
         await f.Start();
         f.Vm.SelectedWindow = Assert.Single(f.Vm.Windows);
         f.Scan = _ => throw new InvalidOperationException();
@@ -258,6 +263,7 @@ public sealed class WindowSizerWorkflowTests
         Assert.Null(f.Vm.RefreshWarning);
         Assert.True(f.Vm.IsWindowListEmpty);
         Assert.Equal(0, f.Vm.LastWindowCount);
+        Assert.Equal([1, null, 0], counts);
     });
 
     [Theory]

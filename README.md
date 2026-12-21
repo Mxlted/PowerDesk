@@ -57,15 +57,15 @@ PowerDesk starts unelevated. If you change something that needs administrator ri
 
 - Flat, modern, dark/light/OLED-dark themed UI
 - Dark/OLED-aware native title bar, including elevated windows
-- Tray icon with quick actions and minimize-to-tray
-- Dashboard with module status, recent activity, and health indicators
-- Single-instance guard to avoid settings conflicts
+- Tray shortcuts open tools, rescan startup items and snap the foreground window. If tray setup fails, PowerDesk stays on the taskbar when minimized and exits when closed.
+- The dashboard updates when counts change. A dash means a count is unavailable or the startup scan was incomplete.
+- An exclamation mark in the sidebar flags a problem during startup. Hover over the tool for details. If the tool opens, you can still use its available features and retry the failed operation.
 - Global hotkeys for window snapping (defaults: `Ctrl+Alt+Arrow`, `Ctrl+Alt+C`, `Ctrl+Alt+M`)
 - Press `Ctrl+F` to search by tool name or action, such as “flush DNS”, “locked file” or “screen color”. Use `↑` and `↓` to choose a match, `Enter` to open it and `Esc` to clear the search.
 - Press `Ctrl+1` for the dashboard, `Ctrl+,` for settings and `F5` to refresh or rescan in tools that support it.
 - Drag and drop from Explorer anywhere on a tool page: files/folders/checksum files (HashDesk), a file or folder to scan (FileLockFinder), folders to add (PathEditor), hosts files to import (HostProfiles), programs to add to startup (StartupPilot), and layout files to import (MonitorDesk)
 - Window size and position are remembered between runs (and kept on-screen if a monitor goes away)
-- Launching PowerDesk while it is already running brings the existing window forward
+- Launching PowerDesk again brings the existing window forward. Cancelling an administrator prompt leaves that window running.
 - Saved monitor layouts and editable display positions
 - Admin-aware utilities for startup control, DNS, hosts profiles, file locks, and PATH
 - IPv4/IPv6 DNS profile handling that skips IPv6 writes when the adapter has no usable IPv6 route
@@ -121,7 +121,9 @@ Modules\PathEditor\settings.json       PATH backup history
 
 If a settings file is missing or damaged, PowerDesk looks for a readable `.tmp` or `.bak` copy next to it. When it restores a damaged file, it keeps the original with a `.unreadable-…` suffix. If recovery fails, a warning lists the affected files and PowerDesk pauses saving to them. Use **Settings → Open settings folder**, exit PowerDesk, then repair or move those files before restarting.
 
-No data is ever sent off your machine. To wipe everything: Settings → "Reset all data", or delete the folder above.
+**Settings → Reset all data** removes PowerDesk from Windows startup and permanently deletes every file in the data folder, including backups and logs. Move anything you want to keep elsewhere first. Changes you already made to Windows with the tools stay in effect.
+
+PowerDesk checks for locked or read-only files before making changes. If it cannot confirm removal from startup, it keeps your files. If deletion stops partway through, PowerDesk reports how far it got and closes without saving over the reset. Check the folder before trying again. After a successful reset, PowerDesk restarts with defaults. If the restart fails, open it manually.
 
 ---
 

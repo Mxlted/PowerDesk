@@ -21,7 +21,7 @@ namespace PowerDesk;
 public partial class MainWindow : Window
 {
     private readonly Dictionary<string, UserControl> _pages = new();
-    private readonly ToolNavigation _navigation = new(App.Instance.Modules.Modules);
+    private readonly ToolNavigation _navigation = App.Instance.Navigation;
     private string? _currentPage;
 
     private bool _forceClose;
@@ -49,7 +49,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) =>
         {
             var app = App.Instance;
-            if (WindowState == WindowState.Minimized && app.Settings.MinimizeToTrayOnClose)
+            if (WindowState == WindowState.Minimized && app.CanHideInTray)
             {
                 Hide();
                 ShowInTaskbar = false;
@@ -66,7 +66,7 @@ public partial class MainWindow : Window
             var app = App.Instance;
             SavePlacement();
             if (_forceClose) return;
-            if (app.Settings.MinimizeToTrayOnClose)
+            if (app.CanHideInTray)
             {
                 e.Cancel = true;
                 Hide();
@@ -99,9 +99,8 @@ public partial class MainWindow : Window
 
     private void OnStatusChanged(object? sender, PropertyChangedEventArgs e) => RefreshStatus();
 
-    internal void CompleteToolStartup(string id, bool ready)
+    internal void CompleteToolStartup(string id)
     {
-        _navigation.CompleteStartup(id, ready);
         if (_currentPage == id) SelectNav(id, reveal: false);
     }
 
@@ -145,11 +144,11 @@ public partial class MainWindow : Window
 
         // An early click or a restored page must not accept edits before its settings have loaded.
         UserControl? page = null;
-        if (tool is { State: not ToolState.Ready })
+        if (tool is { CanOpen: false })
         {
             ToolMessage.Text = tool.State == ToolState.Loading
                 ? $"Loading {tool.Module.DisplayName}…"
-                : $"{tool.Module.DisplayName} could not start. Open the log in Settings for details.";
+                : tool.StartupNote;
         }
         else if (!_pages.TryGetValue(id, out page))
         {

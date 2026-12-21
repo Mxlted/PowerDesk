@@ -82,7 +82,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
     private string _hotkeyWarning = string.Empty;
 
     [ObservableProperty] private string? _refreshWarning;
-    public int? LastWindowCount { get; private set; }
+    [ObservableProperty] public partial int? LastWindowCount { get; private set; }
     public bool HasSelection => SelectedWindow is not null;
     private bool CanManageSelection => SelectedWindow is { CanIdentify: true };
     private bool CanApplyLayout => SelectedWindow is null ? !_selectionExpired : CanManageSelection;
@@ -96,6 +96,7 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         _ => SelectedWindow.Title,
     };
     public bool HasHotkeyWarning => !string.IsNullOrEmpty(HotkeyWarning);
+    internal string? RegistrationWarning => _appSettings.GlobalHotkeysEnabled && HasHotkeyWarning ? HotkeyWarning : null;
     public int ActiveHotkeyCount => _hotkeys.ActiveCount;
 
     public bool IsSizePresetListEmpty => SizePresets.Count == 0;
@@ -175,11 +176,11 @@ public sealed partial class WindowSizerViewModel : ObservableObject
         catch (Exception ex) { _log.Warn($"WindowSizer hotkey shutdown: {ex.Message}"); }
     }
 
-    public async Task ShutdownAsync()
+    public async Task ShutdownAsync(bool persist = true)
     {
         if (_shutdown) return;
         Stop();
-        if (_initialized) await SaveAsync();
+        if (persist && _initialized) await SaveAsync();
     }
 
     private async Task<bool> SaveAsync()

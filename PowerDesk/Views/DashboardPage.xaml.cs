@@ -1,12 +1,11 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Threading;
-using PowerDesk.Modules.StartupPilot;
-using PowerDesk.Modules.WindowSizer;
+using PowerDesk.Modules.StartupPilot.ViewModels;
+using PowerDesk.Modules.WindowSizer.ViewModels;
 using UserControl = System.Windows.Controls.UserControl;
 using Button = System.Windows.Controls.Button;
 using Border = System.Windows.Controls.Border;
@@ -15,8 +14,6 @@ namespace PowerDesk.Views;
 
 public partial class DashboardPage : UserControl
 {
-    private readonly DispatcherTimer _refreshTimer;
-
     public DashboardPage()
     {
         InitializeComponent();
@@ -34,20 +31,22 @@ public partial class DashboardPage : UserControl
         RecentList.ItemsSource = app.RecentActions.Items;
         AdminPill.Visibility = app.Permissions.IsAdministrator ? Visibility.Visible : Visibility.Collapsed;
 
-        // Empty-state text for the activity feed.
-        app.RecentActions.Items.CollectionChanged += OnRecentChanged;
-        UpdateRecentEmptyState();
-
-        // Build the timer in the stopped state; start/stop with the page's visual lifetime so we
-        // don't poll counts when the dashboard isn't on screen.
-        _refreshTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        var windows = app.WindowSizerModule!.ViewModel;
+        var startup = app.StartupPilotModule!.ViewModel;
+        Loaded += (_, _) =>
         {
-            Interval = TimeSpan.FromSeconds(4),
+            app.RecentActions.Items.CollectionChanged += OnRecentChanged;
+            windows.PropertyChanged += OnStatsChanged;
+            startup.PropertyChanged += OnStatsChanged;
+            RefreshStats();
+            UpdateRecentEmptyState();
         };
-        _refreshTimer.Tick += (_, _) => RefreshStats();
-
-        Loaded += (_, _) => { RefreshStats(); _refreshTimer.Start(); };
-        Unloaded += (_, _) => _refreshTimer.Stop();
+        Unloaded += (_, _) =>
+        {
+            app.RecentActions.Items.CollectionChanged -= OnRecentChanged;
+            windows.PropertyChanged -= OnStatsChanged;
+            startup.PropertyChanged -= OnStatsChanged;
+        };
     }
 
     private void OnRecentChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateRecentEmptyState();
@@ -59,26 +58,24 @@ public partial class DashboardPage : UserControl
         ClearRecentButton.IsEnabled = any;
     }
 
+    private void OnStatsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(WindowSizerViewModel.LastWindowCount) or nameof(WindowSizerViewModel.ActiveHotkeyCount)
+            or nameof(StartupPilotViewModel.StartupEntryCount) or nameof(StartupPilotViewModel.OrphanCount)
+            or nameof(StartupPilotViewModel.ScanWarning))
+            RefreshStats();
+    }
+
     private void RefreshStats()
     {
-        var app = App.Instance;
-        try
-        {
-            if (app.WindowSizerModule is { } ws)
-            {
-                StatWindows.Text = ws.ViewModel.LastWindowCount?.ToString() ?? "—";
-                StatHotkeys.Text = ws.ViewModel?.ActiveHotkeyCount.ToString() ?? "—";
-            }
-            if (app.StartupPilotModule is { } sp)
-            {
-                var pilot = sp.ViewModel;
-                var complete = pilot.HasScan && pilot.ScanWarning is null;
-                StatStartup.Text = complete ? pilot.StartupEntryCount.ToString() : "—";
-                StatOrphans.Text = complete ? pilot.OrphanCount.ToString() : "—";
-                StatStartup.ToolTip = StatOrphans.ToolTip = pilot.ScanWarning;
-            }
-        }
-        catch { /* dashboard is best-effort */ }
+        var windows = App.Instance.WindowSizerModule!.ViewModel;
+        StatWindows.Text = windows.LastWindowCount?.ToString() ?? "—";
+        StatHotkeys.Text = windows.ActiveHotkeyCount.ToString();
+        var pilot = App.Instance.StartupPilotModule!.ViewModel;
+        var complete = pilot.HasScan && pilot.ScanWarning is null;
+        StatStartup.Text = complete ? pilot.StartupEntryCount.ToString() : "—";
+        StatOrphans.Text = complete ? pilot.OrphanCount.ToString() : "—";
+        StatStartup.ToolTip = StatOrphans.ToolTip = pilot.ScanWarning;
     }
 
     private void OpenTool_Click(object sender, RoutedEventArgs e)

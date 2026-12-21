@@ -22,5 +22,4 @@ public sealed class ColorPickerModule(ILogger log, StatusService status) : IPowe
     public UserControl CreateView() => new ColorPickerView(new ColorPickerViewModel(log, status));
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public Task ShutdownAsync() => Task.CompletedTask;
 }

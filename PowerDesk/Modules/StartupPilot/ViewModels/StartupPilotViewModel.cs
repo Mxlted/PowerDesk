@@ -34,6 +34,9 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     private bool _initializing;
     private bool _settingsLoaded;
     private bool _rescanRequested;
+    private bool _stopped;
+    [ObservableProperty] internal partial string? SettingsWarning { get; private set; }
+    [ObservableProperty] internal partial string? RegistrationWarning { get; private set; }
 
     public ObservableCollection<StartupItem> Items { get; } = new();
     public ObservableCollection<StartupHistoryEntry> History { get; } = new();
@@ -167,6 +170,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
                 s => s.History.All(h => h is not null)
                   && s.Pinned.All(p => p is not null)
                   && s.Notes.Values.All(n => n is not null));
+            if (_stopped) return;
             ShowMicrosoft = Settings.ShowMicrosoftItems;
             ConfirmBeforeDisable = Settings.ConfirmBeforeDisable;
             LastScan = Settings.LastScan;
@@ -183,7 +187,12 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         if (Settings.AutoScanOnLaunch || _rescanRequested) await RescanAsync();
     }
 
-    public Task ShutdownAsync() => SaveAsync();
+    public Task ShutdownAsync(bool persist = true)
+    {
+        _stopped = true;
+        _rescanRequested = false;
+        return persist ? SaveAsync() : Task.CompletedTask;
+    }
 
     private async Task SaveAsync()
     {
@@ -195,8 +204,13 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         Settings.Retention = Retention;
         StartupPilotLogic.ApplyRetention(History, Retention, DateTime.Now);
         Settings.History = History.ToList();
-        if (!await _storage.SaveAsync(_settingsPath, Settings))
-            _status.Set("StartupPilot settings could not be saved.", StatusKind.Warning);
+        if (await _storage.SaveAsync(_settingsPath, Settings))
+            SettingsWarning = null;
+        else
+        {
+            SettingsWarning = "StartupPilot settings could not be saved.";
+            _status.Set(SettingsWarning, StatusKind.Warning);
+        }
     }
 
     partial void OnSearchTextChanged(string value)
@@ -290,6 +304,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
 
         // A request that arrives while a scan is running (e.g. flipping "Microsoft" mid-scan) is queued
         // rather than dropped, so the list always reflects the latest options.
+        if (_stopped) return;
         if (IsBusy || !_settingsLoaded) { _rescanRequested = true; return; }
         IsScanning = true;
         try
@@ -309,7 +324,7 @@ public sealed partial class StartupPilotViewModel : ObservableObject
         try
         {
             var scan = await _scan(ShowMicrosoft);
-            if (_rescanRequested) return; // A newer request superseded this result.
+            if (_stopped || _rescanRequested) return; // A newer request superseded this result.
 
             var selectedKey = SelectedItem is { } s ? NoteKey(s) : null;
             var selectedServiceKey = SelectedService is { } ss ? NoteKey(ss) : null;
@@ -343,11 +358,11 @@ public sealed partial class StartupPilotViewModel : ObservableObject
                 _recent.Add("StartupPilot", ScanWarning);
             }
             await SaveAsync();
-            await RefreshRegistrationAsync();
+            if (!_stopped) await RefreshRegistrationAsync();
         }
         catch (Exception ex)
         {
-            if (_rescanRequested) return;
+            if (_stopped || _rescanRequested) return;
             _log.Error("Rescan", ex);
             ScanWarning = HasScan ? "Scan failed. Showing previous results. Rescan to retry."
                                   : "Scan failed. Rescan to retry or check the log in Settings.";
@@ -359,10 +374,15 @@ public sealed partial class StartupPilotViewModel : ObservableObject
     {
         try
         {
-            if (await _refreshRegistration()) return;
+            if (await _refreshRegistration())
+            {
+                RegistrationWarning = null;
+                return;
+            }
         }
         catch (Exception ex) { _log.Warn($"Refresh startup registration: {ex.Message}"); }
-        _status.Set("Could not sync the PowerDesk startup preference. Check Settings.", StatusKind.Warning);
+        RegistrationWarning = "Could not sync the PowerDesk startup preference. Check Settings.";
+        _status.Set(RegistrationWarning, StatusKind.Warning);
     }
 
     private void RaiseCounts()

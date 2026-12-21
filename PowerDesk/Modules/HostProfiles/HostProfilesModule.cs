@@ -32,5 +32,8 @@ public sealed class HostProfilesModule(
     public UserControl CreateView() => new HostProfilesView(ViewModel);
 
     public Task InitializeAsync() => ViewModel.InitializeAsync();
-    public Task ShutdownAsync() => ViewModel.ShutdownAsync();
+    public string? StartupWarning => ViewModel.ReloadNotice;
+    public System.ComponentModel.INotifyPropertyChanged StartupWarningSource => ViewModel;
+    public bool IsApplyingChanges => ViewModel.IsApplying;
+    public Task ShutdownAsync(bool persist) => persist ? ViewModel.ShutdownAsync() : Task.CompletedTask;
 }

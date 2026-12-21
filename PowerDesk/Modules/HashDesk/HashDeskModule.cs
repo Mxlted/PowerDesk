@@ -24,7 +24,7 @@ public sealed class HashDeskModule(ILogger log, StatusService status, RecentActi
     public UserControl CreateView() => new HashDeskView(_viewModel ??= new(log, status, recent));
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public Task ShutdownAsync()
+    public Task ShutdownAsync(bool persist)
     {
         _viewModel?.CancelPending();
         return Task.CompletedTask;

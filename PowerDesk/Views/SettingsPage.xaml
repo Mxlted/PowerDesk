@@ -41,6 +41,8 @@
                               Content="Start PowerDesk minimized" Margin="0,14,0,0" Checked="Settings_Changed" Unchecked="Settings_Changed"/>
                     <CheckBox x:Name="TrayOnCloseBox" Style="{StaticResource ToggleSwitch}"
                               Content="Minimize to tray on close" Margin="0,10,0,0" Checked="Settings_Changed" Unchecked="Settings_Changed"/>
+                    <TextBlock x:Name="TrayWarning" Visibility="Collapsed" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"/>
                     <shared:RequestCheckBox x:Name="RunAtStartupBox" Style="{StaticResource ToggleSwitch}"
                               Content="Run PowerDesk at Windows startup (HKCU)" Margin="0,10,0,0"
                               IsChecked="{Binding RunAtWindowsStartup, Mode=OneWay}" ToggleRequested="RunAtStartup_Requested"/>
@@ -61,6 +63,8 @@
                         <Button Content="Export logs" Click="ExportLogs_Click" Margin="10,0,0,0"/>
                         <Button Style="{StaticResource DangerButton}" Content="Reset all data" Click="ResetData_Click" Margin="10,0,0,0"/>
                     </StackPanel>
+                    <TextBlock x:Name="ResetWarning" Visibility="Collapsed" Margin="0,12,0,0" TextWrapping="Wrap"
+                               Foreground="{DynamicResource DangerBrush}" AutomationProperties.LiveSetting="Assertive"/>
                 </StackPanel>
             </Border>
 

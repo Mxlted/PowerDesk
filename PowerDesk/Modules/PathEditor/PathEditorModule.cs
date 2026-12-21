@@ -32,5 +32,7 @@ public sealed class PathEditorModule(
     public UserControl CreateView() => new PathEditorView(ViewModel);
 
     public Task InitializeAsync() => ViewModel.InitializeAsync();
-    public Task ShutdownAsync() => Task.CompletedTask;
+    public string? StartupWarning => ViewModel.LastLoaded is null ? "Could not read PATH. Choose Reload to try again." : null;
+    public System.ComponentModel.INotifyPropertyChanged StartupWarningSource => ViewModel;
+    public bool IsApplyingChanges => ViewModel.IsSaving;
 }

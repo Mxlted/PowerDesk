@@ -24,11 +24,25 @@ public sealed class JsonStorageService
     private readonly ILogger _log;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<string> _readOnly = new(StringComparer.OrdinalIgnoreCase);
+    private bool _reset;
 
     // The shell reads this once all settings have loaded.
     internal IReadOnlyCollection<string> ReadOnlyPaths => _readOnly;
 
     public JsonStorageService(ILogger log) => _log = log;
+
+    internal ResetResult Reset(string root, Action removeStartup, Func<bool> hasStartup)
+    {
+        if (!_gate.Wait(0))
+            return new(ResetState.Blocked, "PowerDesk is reading or saving settings. Try again in a moment.");
+        try
+        {
+            var result = DataReset.Run(root, removeStartup, hasStartup);
+            _reset |= result.MustExit;
+            return result;
+        }
+        finally { _gate.Release(); }
+    }
 
     public async Task<T> LoadAsync<T>(string path, Func<T> factory, Func<T, bool>? isValid = null) where T : class
     {
@@ -76,6 +90,7 @@ public sealed class JsonStorageService
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
+                if (_reset) return false;
                 if (_readOnly.Contains(path))
                 {
                     _log.Warn($"Skipped save to protect unreadable settings: {path}");

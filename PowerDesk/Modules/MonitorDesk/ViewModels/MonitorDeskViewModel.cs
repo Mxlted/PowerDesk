@@ -28,6 +28,8 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
     private readonly string _settingsPath;
     private MonitorDeskSettings _settings = new();
     private bool _settingsLoaded;
+    private bool _stopped;
+    internal string? NotificationWarning { get; private set; }
     private bool _refreshPending;
     private IReadOnlyList<MonitorLayoutDisplay>? _previous;
     private bool _recovery;
@@ -107,6 +109,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
     {
         _settings = await _storage.LoadAsync(_settingsPath, () => new MonitorDeskSettings(),
             s => s.LayoutPresets.All(p => p is not null && p.Displays.All(d => d is not null)));
+        if (_stopped) return;
 
         LayoutPresets.Clear();
         foreach (var preset in _settings.LayoutPresets)
@@ -122,14 +125,19 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         // Follow the OS: plugging a monitor in, changing resolution in Windows Settings or another
         // tool re-arranging displays should update the grid without a manual Refresh.
         try { SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged; }
-        catch (Exception ex) { _log.Warn($"MonitorDesk: display change notifications unavailable: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            NotificationWarning = "Display notifications unavailable. Use Refresh to check for changes.";
+            _log.Warn($"MonitorDesk: display change notifications unavailable: {ex.Message}");
+        }
     }
 
     /// <summary>Only saves when the settings were actually loaded, so a failed load cannot wipe saved layouts.</summary>
-    public async Task ShutdownAsync()
+    public async Task ShutdownAsync(bool persist = true)
     {
+        _stopped = true;
         try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
-        if (_settingsLoaded) await SaveAsync();
+        if (persist && _settingsLoaded) await SaveAsync();
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
@@ -137,6 +145,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         // Raised on the SystemEvents thread; the collections must be touched on the dispatcher.
         UiDispatcher.Post(() =>
         {
+            if (_stopped) return;
             if (IsBusy) _refreshPending = true;
             else RefreshCore(announce: false);
         });

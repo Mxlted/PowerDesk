@@ -151,6 +151,28 @@ public sealed class StartupPilotWorkflowTests
     }
 
     [Fact]
+    public Task Shutdown_DiscardsPendingScanWithoutSavingOrSyncingLateResults() => RunAsync(async f =>
+    {
+        var vm = await f.OpenAsync();
+        var previous = File.ReadAllBytes(f.FilePath);
+        f.Live.Add(Entry());
+        var pending = new TaskCompletionSource<StartupScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        f.ReadRegistration = () => { reads++; return true; };
+        f.Scan = () => pending.Task;
+        var scan = vm.RescanAsync();
+        await vm.RescanAsync();
+        await vm.ShutdownAsync(persist: false);
+        pending.SetResult(f.Snapshot());
+        await scan;
+        await vm.RescanAsync();
+        Assert.False(vm.IsScanning);
+        Assert.Empty(vm.Items);
+        Assert.Equal(0, reads);
+        Assert.Equal(previous, File.ReadAllBytes(f.FilePath));
+    });
+
+    [Fact]
     public Task PartialScan_KeepsResultsNotesAndLastFullTime_UntilCleanEmptyScan() => RunAsync(async f =>
     {
         f.Live.AddRange([Entry(), Service()]);

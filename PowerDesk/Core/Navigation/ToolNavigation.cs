@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace PowerDesk.Core.Navigation;
@@ -10,6 +11,7 @@ internal sealed class ToolNavigation
     private int _highlight = -1;
 
     public IReadOnlyList<ToolItem> Results => _results;
+    public IReadOnlyList<ToolItem> Tools => _tools;
     public ToolItem? Highlighted => _highlight >= 0 ? _results[_highlight] : null;
 
     public ToolNavigation(IEnumerable<IPowerDeskModule> modules)
@@ -19,11 +21,6 @@ internal sealed class ToolNavigation
     }
 
     public ToolItem? Find(string id) => _tools.FirstOrDefault(item => item.Module.Id == id);
-
-    public void CompleteStartup(string id, bool ready)
-    {
-        if (Find(id) is { } tool) tool.State = ready ? ToolState.Ready : ToolState.Failed;
-    }
 
     public void Select(string id)
     {
@@ -82,12 +79,58 @@ internal sealed class ToolNavigation
     }
 }
 
-internal enum ToolState { Loading, Ready, Failed }
+internal enum ToolState { Loading, Ready, Limited, Failed }
 
 internal sealed partial class ToolItem(IPowerDeskModule module) : ObservableObject
 {
     public IPowerDeskModule Module { get; } = module;
-    public ToolState State { get; set; }
+    public ToolState State { get; private set; }
+    public bool CanOpen => State is ToolState.Ready or ToolState.Limited;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTip))]
+    private string? _startupNote;
+    public string ToolTip => StartupNote ?? Module.Description;
+
+    public void CompleteStartup(bool ready)
+    {
+        if (!ready)
+        {
+            State = ToolState.Failed;
+            StartupNote = $"{Module.DisplayName} could not start. Open the log in Settings for details.";
+            return;
+        }
+
+        var warning = Module.StartupWarning;
+        State = string.IsNullOrWhiteSpace(warning) ? ToolState.Ready : ToolState.Limited;
+        if (State == ToolState.Limited)
+        {
+            StartupNote = $"At startup: {warning}";
+            if (Module.StartupWarningSource is { } source) source.PropertyChanged += CheckRecovery;
+        }
+    }
+
+    // Observe only a tool that started with a warning. Later, unrelated failures belong to its page.
+    private void CheckRecovery(object? sender, PropertyChangedEventArgs args)
+    {
+        var warning = Module.StartupWarning;
+        if (!string.IsNullOrWhiteSpace(warning))
+        {
+            StartupNote = $"At startup: {warning}";
+            return;
+        }
+        if (Module.StartupWarningSource is { } source) source.PropertyChanged -= CheckRecovery;
+        State = ToolState.Ready;
+        StartupNote = null;
+    }
+
+    public void MarkSettingsProtected()
+    {
+        if (!CanOpen) return;
+        if (Module.StartupWarningSource is { } source) source.PropertyChanged -= CheckRecovery;
+        State = ToolState.Limited;
+        StartupNote = "Saving is paused to protect unreadable settings. See the warning above the page.";
+    }
+
     [ObservableProperty] private bool _isSelected;
     [ObservableProperty] private bool _isHighlighted;
 }

@@ -26,5 +26,8 @@ public sealed class MonitorDeskModule(ILogger log, JsonStorageService storage, S
 
     public Task InitializeAsync() => ViewModel.InitializeAsync();
 
-    public Task ShutdownAsync() => ViewModel.ShutdownAsync();
+    public string? StartupWarning => ViewModel.ReadWarning.Length > 0 ? ViewModel.ReadWarning : ViewModel.NotificationWarning;
+    public System.ComponentModel.INotifyPropertyChanged StartupWarningSource => ViewModel;
+    public bool IsApplyingChanges => ViewModel.IsBusy;
+    public Task ShutdownAsync(bool persist) => ViewModel.ShutdownAsync(persist);
 }

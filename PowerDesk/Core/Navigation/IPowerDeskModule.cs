@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Threading.Tasks;
 using UserControl = System.Windows.Controls.UserControl;
 
@@ -22,5 +23,14 @@ public interface IPowerDeskModule
     UserControl CreateView();
 
     Task InitializeAsync();
-    Task ShutdownAsync();
+
+    /// <summary>A recoverable problem after initialization. The tool can still open for a retry.</summary>
+    string? StartupWarning => null;
+    INotifyPropertyChanged? StartupWarningSource => null;
+
+    /// <summary>Reset must not interrupt an in-flight change to Windows.</summary>
+    bool IsApplyingChanges => false;
+
+    /// <summary>Stop work even if initialization was interrupted or data has been reset.</summary>
+    Task ShutdownAsync(bool persist) => Task.CompletedTask;
 }

@@ -89,6 +89,21 @@ public static class StartupRegistration
             ?? throw new InvalidOperationException("Could not read PowerDesk startup approval.");
     }
 
+    // A disabled Run command and an orphaned StartupApproved record both count as data.
+    internal static bool HasRegistration()
+    {
+        using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedKeyPath);
+        return ReadCommand() is not null || approved?.GetValue(ValueName) is not null;
+    }
+
+    internal static void RemoveForReset()
+    {
+        using var run = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+        using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedKeyPath, writable: true);
+        run?.DeleteValue(ValueName, throwOnMissingValue: false);
+        approved?.DeleteValue(ValueName, throwOnMissingValue: false);
+    }
+
     // Unlike launch-time Sync, refreshing after a scan or toggle must never rewrite a Run command.
     internal static Task<bool> RefreshPreferenceAsync(AppSettings settings, Func<bool> readEnabled, Func<Task<bool>> save)
     {

@@ -1,7 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using PowerDesk.Core.Logging;
@@ -49,36 +49,40 @@ public partial class App : Application
     public MainWindow? Shell { get; private set; }
     private bool _settingsLoaded;
     private bool _skipShutdownPersistence;
-    private Mutex? _singleInstanceMutex;
-    private EventWaitHandle? _activationEvent;
-    private RegisteredWaitHandle? _activationWait;
-
-    private const string InstanceMutexName = @"Local\PowerDesk.SingleInstance";
-    private const string ActivationEventName = @"Local\PowerDesk.Activate";
-    /// <summary>Passed by a relaunch (elevation / reset) so the new process waits for the old one to release the instance lock.</summary>
+    private bool _activationPending;
+    private bool _endingSession;
+    private readonly SingleInstance _instance;
+    private readonly AppLifetime _lifetime;
+    internal ToolNavigation Navigation { get; private set; } = null!;
+    internal bool CanHideInTray => Settings.MinimizeToTrayOnClose && Tray.IsAvailable && !_lifetime.IsStopping;
+    internal const string TrayWarning = "Tray icon unavailable. Minimize uses the taskbar and closing exits PowerDesk.";
     public const string RelaunchArg = "--relaunched";
+
+    public App()
+    {
+        _instance = new SingleInstance(@"Local\PowerDesk", Logger);
+        _lifetime = new AppLifetime(Logger);
+    }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
-        var relaunched = e.Args.Any(a => string.Equals(a, RelaunchArg, StringComparison.OrdinalIgnoreCase));
-        if (!TryAcquireSingleInstance(relaunched))
+        var relaunched = e.Args.Contains(RelaunchArg, StringComparer.OrdinalIgnoreCase);
+        var result = _instance.Acquire(relaunched ? TimeSpan.FromSeconds(8) : TimeSpan.Zero,
+            () => Dispatcher.BeginInvoke(ShowShell));
+        if (result != InstanceResult.Acquired)
         {
-            // Ask the running instance to bring its window forward; only fall back to a dialog if that fails
-            // (e.g. the other instance is elevated and we cannot open its event).
-            if (!TrySignalExistingInstance())
-            {
-                MessageBox.Show(
-                    "PowerDesk is already running. Use the existing window or tray icon.",
-                    "PowerDesk",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-            }
+            if (result == InstanceResult.TimedOut)
+                MessageBox.Show("PowerDesk is still closing. Wait for it to exit, then open it again.",
+                    "Restart timed out", MessageBoxButton.OK, MessageBoxImage.Warning);
+            else if (result == InstanceResult.Unavailable)
+                MessageBox.Show("PowerDesk could not open another window. Check for a running copy or tray icon.",
+                    "PowerDesk", MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
             return;
         }
 
         base.OnStartup(e);
-        StartActivationListener();
+        _activationPending = relaunched;
         Permissions.RelaunchHandler = () => RelaunchSelf(elevated: true);
         Permissions.ShutdownHandler = () => Shell?.ForceClose();
 
@@ -97,11 +101,22 @@ public partial class App : Application
             Logger.Error("Unobserved task exception", args.Exception);
             args.SetObserved();
         };
-        // WPF calls Shutdown() straight after this event and tears the dispatcher down before the
-        // async Closed handler below gets to its first continuation, so on log-off / restart the
-        // window placement, last page and any unsaved module state were lost. Persist synchronously here.
         SessionEnding += (_, _) => PersistBeforeSessionEnds();
 
+        try { await StartShellAsync(); }
+        catch (Exception ex)
+        {
+            Logger.Error("PowerDesk startup failed", ex);
+            if (_lifetime.IsStopping) return;
+            MessageBox.Show("PowerDesk could not start. Check the PowerDesk log for details.", "PowerDesk",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            await StopAsync();
+            Shutdown(1);
+        }
+    }
+
+    private async Task StartShellAsync()
+    {
         Logger.Info("PowerDesk starting.");
 
         Storage = new JsonStorageService(Logger);
@@ -109,17 +124,25 @@ public partial class App : Application
 
         Settings = await Storage.LoadAsync(PathService.SettingsFile, () => new AppSettings(),
             s => Enum.IsDefined(s.Theme));
+        if (_lifetime.IsStopping) return;
         _settingsLoaded = true;
         ThemeService.Apply(Settings.Theme);
 
+        var warnings = new List<string>();
         // A portable exe gets moved and renamed; keep the Run entry pointing at wherever we are now,
         // and let the saved preference follow whatever Task Manager / other tools did to the entry.
         try
         {
-            if (StartupRegistration.Sync(Settings, Logger))
-                await SaveSettingsAsync();
+            if (StartupRegistration.Sync(Settings, Logger) && !await SaveSettingsAsync())
+                warnings.Add("Could not save the Windows startup preference.");
         }
-        catch (Exception ex) { Logger.Warn($"Startup registration sync: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Startup registration sync: {ex.Message}");
+            warnings.Add("Could not check the Windows startup entry. Check Settings.");
+        }
+
+        if (_lifetime.IsStopping) return;
 
         // Register feature modules. Add more here as the hub grows.
         WindowSizerModule = new WindowSizerModule(Logger, Storage, Status, RecentActions, Icons, Settings);
@@ -135,76 +158,72 @@ public partial class App : Application
         Modules.Register(new FileLockFinderModule(Logger, Status, RecentActions, Permissions, Confirm));
         Modules.Register(new PathEditorModule(Logger, Storage, Status, RecentActions, Permissions, Confirm));
 
+        Navigation = new ToolNavigation(Modules.Modules);
+        Tray = new TrayIconService(Logger);
+        Tray.Initialize(Modules.Modules.Select(m => (m.Id, m.DisplayName)).ToList());
         Shell = new MainWindow();
         Shell.Closed += async (_, _) =>
         {
-            if (!_skipShutdownPersistence)
-            {
-                foreach (var m in Modules.Modules)
-                {
-                    try { await m.ShutdownAsync(); } catch (Exception ex) { Logger.Error($"Module shutdown: {m.Id}", ex); }
-                }
-                await SaveSettingsAsync();
-            }
-            else
-            {
-                Logger.Info("PowerDesk shutdown persistence skipped.");
-            }
-            Tray?.Dispose();
+            await StopAsync();
+            if (_endingSession) return;
             Logger.Info("PowerDesk exited.");
             Shutdown();
         };
 
-        // System tray
-        Tray = new TrayIconService(Logger);
-        Tray.Initialize(Modules.Modules.Select(m => (m.Id, m.DisplayName)).ToList());
         Tray.ShowRequested += (_, _) => ShowShell();
-        Tray.ExitRequested += (_, _) => Shell?.ForceClose();
-        Tray.OpenModuleRequested += (_, id) => { ShowShell(); Shell?.NavigateTo(id); };
+        Tray.ExitRequested += (_, _) => Shell.ForceClose();
+        Tray.OpenModuleRequested += (_, id) => { ShowShell(); Shell.NavigateTo(id); };
         Tray.RescanStartupRequested += async (_, _) =>
         {
-            if (StartupPilotModule is { } sp) await sp.ViewModel.RescanAsync();
+            if (CanRunTrayAction(StartupPilotModule.Id)) await StartupPilotModule.ViewModel.RescanAsync();
         };
-        Tray.SnapForegroundLeftRequested  += (_, _) => WindowSizerModule?.ViewModel?.InvokeForegroundSnap(true);
-        Tray.SnapForegroundRightRequested += (_, _) => WindowSizerModule?.ViewModel?.InvokeForegroundSnap(false);
-
-        if (Settings.StartMinimized && Settings.MinimizeToTrayOnClose)
+        Tray.SnapForegroundLeftRequested += (_, _) =>
         {
-            // Stay hidden; the tray icon is the way back in. Nothing to Show() yet.
+            if (CanRunTrayAction(WindowSizerModule.Id)) WindowSizerModule.ViewModel.InvokeForegroundSnap(true);
+        };
+        Tray.SnapForegroundRightRequested += (_, _) =>
+        {
+            if (CanRunTrayAction(WindowSizerModule.Id)) WindowSizerModule.ViewModel.InvokeForegroundSnap(false);
+        };
+
+        if (_activationPending) ShowShell();
+        else if (Settings.StartMinimized && CanHideInTray)
+        {
             Shell.ShowInTaskbar = false;
-            // The window never fires StateChanged/IsVisibleChanged in this path, so tell WindowSizer
-            // explicitly that nobody is looking; otherwise it polls every window every 2 seconds for nothing.
             WindowSizerModule.ViewModel.OnShellVisibilityChanged(false);
             Tray.ShowBalloon("PowerDesk started in the tray", "Click the tray icon to open it.");
         }
-        else if (Settings.StartMinimized)
-        {
-            // Minimized but still reachable from the taskbar: the window must be shown for that.
-            Shell.WindowState = WindowState.Minimized;
-            Shell.Show();
-        }
         else
         {
+            if (Settings.StartMinimized && !Settings.MinimizeToTrayOnClose) Shell.WindowState = WindowState.Minimized;
             Shell.Show();
         }
 
-        // Initialize modules only now that the shell is on screen. Previously the window did not
-        // appear until the startup scan, network adapter enumeration and PATH read had all finished,
-        // which read as a slow launch. Modules are independent by design so they load concurrently;
-        // a failure in one is logged and never blocks the others.
         const string loading = "Loading tools…";
         Status.Set(loading);
-        var results = await Task.WhenAll(Modules.Modules.Select(InitializeModuleAsync));
+        await _lifetime.StartAsync(Navigation, Shell.CompleteToolStartup);
+        if (_lifetime.IsStopping) return;
+
         if (Storage.ReadOnlyPaths.Count > 0)
         {
+            foreach (var path in Storage.ReadOnlyPaths)
+            {
+                var moduleId = Path.GetDirectoryName(Path.GetRelativePath(PathService.ModulesDir, path));
+                if (moduleId is not null) Navigation.Find(moduleId)?.MarkSettingsProtected();
+            }
             var files = Storage.ReadOnlyPaths.Select(path => Path.GetRelativePath(PathService.Root, path));
             Shell.ShowSettingsWarning(string.Join(", ", files));
         }
-        var failures = results.Count(ready => !ready);
-        if (failures > 0)
+        if (!Tray.IsAvailable) warnings.Add(TrayWarning);
+        foreach (var group in Navigation.Tools.Where(t => t.StartupNote is not null).GroupBy(t => t.State))
         {
-            Status.Set("Some tools could not start. Open the log in Settings for details.", StatusKind.Warning);
-            Logger.Warn($"{failures} module(s) failed to initialize.");
+            var names = string.Join(", ", group.Select(t => t.Module.DisplayName));
+            warnings.Add(group.Key == ToolState.Failed ? $"Could not start: {names}." : $"Startup warnings: {names}.");
+        }
+        if (warnings.Count > 0)
+        {
+            Status.Set(string.Join(" ", warnings), StatusKind.Warning);
+            Logger.Warn("Startup completed with warnings. " + Status.Message);
         }
         else
         {
@@ -213,22 +232,23 @@ public partial class App : Application
         }
     }
 
-    private async Task<bool> InitializeModuleAsync(IPowerDeskModule module)
+    private bool CanRunTrayAction(string id)
     {
-        try { await module.InitializeAsync(); }
-        catch (Exception ex)
-        {
-            Logger.Error($"Module init failed: {module.Id}", ex);
-            Shell?.CompleteToolStartup(module.Id, ready: false);
-            return false;
-        }
-        Shell?.CompleteToolStartup(module.Id, ready: true);
-        return true;
+        if (_lifetime.IsStopping || _skipShutdownPersistence) return false;
+        if (Navigation.Find(id)?.CanOpen == true) return true;
+        ShowShell();
+        Shell?.NavigateTo(id);
+        return false;
     }
 
     public void ShowShell()
     {
-        if (Shell is null) return;
+        if (_lifetime.IsStopping || _skipShutdownPersistence) return;
+        if (Shell is null)
+        {
+            _activationPending = true;
+            return;
+        }
         Shell.ShowInTaskbar = true;
         if (!Shell.IsVisible) Shell.Show();
         if (Shell.WindowState == WindowState.Minimized) Shell.WindowState = WindowState.Normal;
@@ -238,39 +258,46 @@ public partial class App : Application
         Shell.Focus();
     }
 
-    public void SkipShutdownPersistenceOnce() => _skipShutdownPersistence = true;
+    internal ResetResult ResetData()
+    {
+        if (!_lifetime.StartupComplete || _lifetime.IsStopping || _skipShutdownPersistence)
+            return new(ResetState.Blocked, "Wait for PowerDesk to finish starting before resetting data.");
+        if (Modules.Modules.Any(m => m.IsApplyingChanges))
+            return new(ResetState.Blocked, "Wait for tool changes to finish before resetting data.");
 
-    /// <summary>
-    /// Saves everything the normal Closed path would, but without yielding to a dispatcher that is
-    /// about to be shut down. Module shutdowns are awaited by pumping a nested message loop (their
-    /// continuations need the UI thread), each under a short budget so a hung module cannot make
-    /// Windows kill us before the app settings are written.
-    /// </summary>
+        var result = Storage.Reset(PathService.Root, StartupRegistration.RemoveForReset, StartupRegistration.HasRegistration);
+        _skipShutdownPersistence = result.MustExit;
+        if (result.Error is not null) Logger.Warn($"Reset: {result.Message} {result.Error.Message}");
+        return result;
+    }
+
+    internal RelaunchResult RelaunchSelf(bool elevated)
+        => _lifetime.IsStopping ? RelaunchResult.Failed : _instance.Relaunch(elevated, Process.Start);
+
+    private Task StopAsync()
+    {
+        Tray?.Dispose();
+        return _lifetime.StopAsync(_settingsLoaded && !_skipShutdownPersistence ? SaveSettingsAsync : null);
+    }
+
     private void PersistBeforeSessionEnds()
     {
-        if (_skipShutdownPersistence) return;
-        _skipShutdownPersistence = true;
-        Logger.Info("Windows session ending; persisting state.");
+        if (_endingSession) return;
+        _endingSession = true;
         try
         {
-            Shell?.SavePlacement();
-            foreach (var m in Modules.Modules)
-            {
-                try { WaitWithPump(m.ShutdownAsync(), TimeSpan.FromMilliseconds(1500)); }
-                catch (Exception ex) { Logger.Error($"Module shutdown (session end): {m.Id}", ex); }
-            }
-            // JsonStorageService awaits with ConfigureAwait(false) throughout, so blocking here cannot deadlock.
-            SaveSettingsAsync().GetAwaiter().GetResult();
-            Logger.Info("State persisted for session end.");
+            if (!_lifetime.IsStopping && !_skipShutdownPersistence) Shell?.SavePlacement();
+            var shutdown = StopAsync();
+            // WPF shuts down the dispatcher when this event returns. Give all writes a
+            // single bounded interval, including any already started by the Closed event.
+            WaitWithPump(shutdown, TimeSpan.FromSeconds(2));
+            if (!shutdown.IsCompleted) Logger.Warn("Windows session ended before all saves finished.");
         }
-        catch (Exception ex)
-        {
-            Logger.Error("Session-end persistence", ex);
-        }
+        catch (Exception ex) { Logger.Error("Session-end persistence", ex); }
     }
 
     /// <summary>Waits for a task on the UI thread while still dispatching messages, giving up after <paramref name="timeout"/>.</summary>
-    private static void WaitWithPump(Task task, TimeSpan timeout)
+    internal static void WaitWithPump(Task task, TimeSpan timeout)
     {
         if (task.IsCompleted) { task.GetAwaiter().GetResult(); return; }
         var frame = new System.Windows.Threading.DispatcherFrame();
@@ -290,126 +317,9 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        // Reset can skip module persistence. Still release the hotkey host and stop any pending refresh.
+        Tray?.Dispose();
         WindowSizerModule?.ViewModel.Stop();
-        ReleaseSingleInstance();
+        _instance.Dispose();
         base.OnExit(e);
-    }
-
-    /// <summary>
-    /// Relaunches PowerDesk (optionally elevated) and closes this instance. The instance lock is released
-    /// BEFORE the new process starts so the newcomer never sees "already running", and the newcomer is told
-    /// to retry the lock briefly in case shutdown persistence is still in flight here.
-    /// Returns true when a new process was started (the caller should then close the shell).
-    /// </summary>
-    public bool RelaunchSelf(bool elevated)
-    {
-        var exe = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(exe)) return false;
-        ReleaseSingleInstance();
-        try
-        {
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = exe,
-                UseShellExecute = true,
-                Arguments = RelaunchArg,
-            };
-            if (elevated) psi.Verb = "runas";
-            System.Diagnostics.Process.Start(psi);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn($"Relaunch failed or was cancelled: {ex.Message}");
-            // Re-acquire so this instance keeps behaving as the single instance.
-            TryAcquireSingleInstance(relaunched: false);
-            StartActivationListener();
-            return false;
-        }
-    }
-
-    private bool TryAcquireSingleInstance(bool relaunched)
-    {
-        // A relaunched instance may start while the previous one is still finishing its shutdown; give it
-        // a few seconds to let go before deciding another copy is genuinely running.
-        var deadline = DateTime.UtcNow + (relaunched ? TimeSpan.FromSeconds(8) : TimeSpan.Zero);
-        while (true)
-        {
-            try
-            {
-                var mutex = new Mutex(initiallyOwned: true, InstanceMutexName, out var createdNew);
-                if (createdNew)
-                {
-                    _singleInstanceMutex = mutex;
-                    return true;
-                }
-                // Someone else owns it. Wait briefly for it to be released (abandoned mutexes count as acquired).
-                var wait = deadline - DateTime.UtcNow;
-                if (wait <= TimeSpan.Zero) { mutex.Dispose(); return false; }
-                try
-                {
-                    if (mutex.WaitOne(wait)) { _singleInstanceMutex = mutex; return true; }
-                }
-                catch (AbandonedMutexException) { _singleInstanceMutex = mutex; return true; }
-                mutex.Dispose();
-                return false;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // Mutex exists but was created by a differently-privileged process we cannot open: treat as running.
-                if (DateTime.UtcNow >= deadline) return false;
-                Thread.Sleep(150);
-            }
-            catch (Exception ex)
-            {
-                // Kernel object problems should never keep the app from starting.
-                Logger.Warn($"Single-instance mutex unavailable: {ex.Message}");
-                return true;
-            }
-        }
-    }
-
-    private void ReleaseSingleInstance()
-    {
-        try { _activationWait?.Unregister(null); } catch { }
-        _activationWait = null;
-        try { _activationEvent?.Dispose(); } catch { }
-        _activationEvent = null;
-        try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
-        try { _singleInstanceMutex?.Dispose(); } catch { }
-        _singleInstanceMutex = null;
-    }
-
-    private void StartActivationListener()
-    {
-        if (_activationEvent is not null) return;
-        try
-        {
-            _activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
-            _activationWait = ThreadPool.RegisterWaitForSingleObject(
-                _activationEvent,
-                (_, _) => Dispatcher.BeginInvoke(ShowShell),
-                null,
-                Timeout.Infinite,
-                executeOnlyOnce: false);
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn($"Activation listener unavailable: {ex.Message}");
-        }
-    }
-
-    private static bool TrySignalExistingInstance()
-    {
-        try
-        {
-            if (EventWaitHandle.TryOpenExisting(ActivationEventName, out var evt))
-            {
-                using (evt) return evt.Set();
-            }
-        }
-        catch { }
-        return false;
     }
 }

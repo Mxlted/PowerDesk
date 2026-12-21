@@ -34,5 +34,8 @@ public sealed class StartupPilotModule(
     public UserControl CreateView() => new StartupPilotView(ViewModel);
 
     public Task InitializeAsync() => ViewModel.InitializeAsync();
-    public Task ShutdownAsync()   => ViewModel.ShutdownAsync();
+    public string? StartupWarning => ViewModel.ScanWarning ?? ViewModel.SettingsWarning ?? ViewModel.RegistrationWarning;
+    public System.ComponentModel.INotifyPropertyChanged StartupWarningSource => ViewModel;
+    public bool IsApplyingChanges => ViewModel.IsApplying;
+    public Task ShutdownAsync(bool persist) => ViewModel.ShutdownAsync(persist);
 }

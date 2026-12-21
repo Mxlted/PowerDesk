@@ -30,7 +30,8 @@ public sealed class FileLockFinderModule(
     public UserControl CreateView() => new FileLockFinderView(_viewModel ??= new(log, status, recent, permissions, confirm));
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public Task ShutdownAsync()
+    public bool IsApplyingChanges => _viewModel?.IsStopping == true;
+    public Task ShutdownAsync(bool persist)
     {
         _viewModel?.InvalidateScan();
         return Task.CompletedTask;

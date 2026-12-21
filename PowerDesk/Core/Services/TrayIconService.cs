@@ -19,6 +19,7 @@ public sealed class TrayIconService : IDisposable
     private readonly ILogger _log;
     private NotifyIcon? _icon;
     private bool _disposed;
+    public bool IsAvailable => _icon?.Visible == true;
 
     public event EventHandler? ShowRequested;
     public event EventHandler? ExitRequested;
@@ -31,21 +32,24 @@ public sealed class TrayIconService : IDisposable
 
     /// <param name="modules">Registered tools, in sidebar order; each gets an "Open …" entry in the menu.</param>
     public void Initialize(IReadOnlyList<(string Id, string DisplayName)> modules)
+        => Initialize(modules, () => new NotifyIcon());
+
+    internal void Initialize(IReadOnlyList<(string Id, string DisplayName)> modules, Func<NotifyIcon> createIcon)
     {
+        if (_disposed || _icon is not null) return;
         try
         {
-            _icon = new NotifyIcon
-            {
-                Visible = true,
-                Icon = TryLoadEmbeddedIcon() ?? SystemIcons.Application,
-                Text = "PowerDesk",
-            };
+            _icon = createIcon();
+            _icon.Icon = TryLoadEmbeddedIcon() ?? SystemIcons.Application;
+            _icon.Text = "PowerDesk";
             // A single left click already shows the shell; DoubleClick would fire it a second time.
             _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowRequested?.Invoke(this, EventArgs.Empty); };
             _icon.ContextMenuStrip = BuildMenu(modules);
+            _icon.Visible = true;
         }
         catch (Exception ex)
         {
+            Dispose();
             _log.Error("Tray icon init", ex);
         }
     }

@@ -24,10 +24,12 @@ public sealed class ServicesTests
         Assert.Contains(nameof(StatusService.Kind), changed);
     }
 
-    [Fact]
-    public void PermissionService_RequestElevation_ReportsOutcomeAndHandsOffToShell()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PermissionService_RequestElevation_ReportsOutcomeAndHandsOffToShell(bool admin)
     {
-        var permissions = new PermissionService();
+        var permissions = new PermissionService(() => admin);
         var status = new StatusService();
         var shutdowns = 0;
         permissions.ShutdownHandler = () => shutdowns++;
@@ -40,13 +42,18 @@ public sealed class ServicesTests
             return;
         }
 
-        permissions.RelaunchHandler = () => false;
+        permissions.RelaunchHandler = () => RelaunchResult.Cancelled;
         permissions.RequestElevation(status);
         Assert.Equal("Elevation cancelled.", status.Message);
         Assert.Equal(StatusKind.Warning, status.Kind);
         Assert.Equal(0, shutdowns);
 
-        permissions.RelaunchHandler = () => true;
+        permissions.RelaunchHandler = () => RelaunchResult.Failed;
+        permissions.RequestElevation(status);
+        Assert.Equal(StatusKind.Error, status.Kind);
+        Assert.Equal(0, shutdowns);
+
+        permissions.RelaunchHandler = () => RelaunchResult.Started;
         permissions.RequestElevation(status);
         Assert.Equal(1, shutdowns);
     }
@@ -107,8 +114,8 @@ public sealed class ServicesTests
         var nav = new ToolNavigation([new FakeModule("A"), new FakeModule("B")]);
         Assert.All(nav.Results, item => Assert.Equal(ToolState.Loading, item.State));
         nav.Search("A");
-        nav.CompleteStartup("A", ready: true);
-        nav.CompleteStartup("B", ready: false);
+        nav.Find("A")!.CompleteStartup(ready: true);
+        nav.Find("B")!.CompleteStartup(ready: false);
         Assert.Equal(ToolState.Ready, Assert.Single(nav.Results).State);
         Assert.Equal(ToolState.Failed, nav.Find("B")?.State);
         Assert.Null(nav.Find("Missing"));
@@ -209,7 +216,6 @@ public sealed class ServicesTests
         public bool RequiresAdminForFullControl => false;
         public System.Windows.Controls.UserControl CreateView() => throw new NotSupportedException();
         public Task InitializeAsync() => Task.CompletedTask;
-        public Task ShutdownAsync() => Task.CompletedTask;
     }
 
     private sealed class NullLogger : ILogger

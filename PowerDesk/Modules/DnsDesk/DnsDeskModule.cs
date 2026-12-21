@@ -28,5 +28,7 @@ public sealed class DnsDeskModule(ILogger log, StatusService status, RecentActio
     // The scan runs off the UI thread; awaiting it keeps startup ordering deterministic without blocking.
     public Task InitializeAsync() => ViewModel.InitializeAsync();
 
-    public Task ShutdownAsync() => Task.CompletedTask;
+    public string? StartupWarning => ViewModel.Warning;
+    public System.ComponentModel.INotifyPropertyChanged StartupWarningSource => ViewModel;
+    public bool IsApplyingChanges => ViewModel.IsBusy;
 }
