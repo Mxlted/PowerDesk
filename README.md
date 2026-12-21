@@ -8,7 +8,7 @@ PowerDesk currently includes these built-in tools:
 
 - **[WindowSizer](https://github.com/Mxlted/WindowSizer)** - resize, snap, pin, center, and reposition windows with pixel precision. Saved size presets, layout presets, multi-monitor support, and global hotkeys.
 - **[StartupPilot](https://github.com/Mxlted/StartupPilot)** - review registry entries, Startup folders, scheduled tasks and service startup types. An incomplete scan names the affected sources and keeps the rows it could read. Press `F5` to retry. PowerDesk checks the selected entry before a change or undo and verifies the result before recording it. Use **History** to undo changes one at a time or export a CSV. Drop a program or shortcut onto the page to add it to your Startup folder.
-- **MonitorDesk** - inspect monitor bounds, work areas, primary display state, virtual desktop layout, and saved monitor layouts with editable display positions. Layouts can be exported to and imported from `.json` files (drop one onto the page).
+- **MonitorDesk** - inspect display bounds and work areas, edit positions, or compare a saved layout with the current desktop before confirming a change. Layouts keep the current resolutions. Check any match by monitor number carefully. Missing or ambiguous displays block Apply. Use **Restore previous** to return to the layout before your last change in this session. Reconnect the same displays at their original resolutions first. Export layouts as JSON or drop a layout file onto the page to import it.
 - **DnsDesk** - compare current and proposed IPv4 and IPv6 servers for the selected adapter before confirming a preset, custom addresses or **Automatic (DHCP)**. PowerDesk checks each change and stops if it cannot verify the result. Earlier changes may still be in effect. Press `F5` to check the adapter again. **Flush DNS** clears the resolver cache separately.
 - **HashDesk** - compute SHA256, SHA1, and MD5 checksums for files or text without sending anything anywhere. Drop files or folders to hash them; drop a `.sha256`/`.sha1`/`.md5` checksum file to load the expected digest (and hash the file it names).
 - **HostProfiles** - drop a hosts file to import it, edit profiles and export them as text. Review added and removed lines in **Changes** before applying a profile. If PowerDesk detects an outside edit, it stops the write. Choose **Reload hosts** (`F5`) to update the comparison and keep your draft. **Backups** opens the folder with a separate, byte-for-byte copy of each file PowerDesk replaces.
@@ -29,6 +29,7 @@ PowerDesk is **in active beta**. Some tools directly edit Windows registry keys,
 - Break name resolution by setting bad DNS servers or hosts-file entries
 - Break developer tools or app launchers by removing PATH entries
 - Stop a process that still has unsaved work
+- Move the primary display or leave pending display settings if a layout change and its rollback both fail. Check **Display settings** before restarting.
 - Leave your machine in a state that takes Task Manager or `services.msc` to recover from
 
 **Do not change anything if you don't know what it is.** When in doubt, look the item up before toggling, applying, removing, or stopping it. If you're not comfortable with the consequences of changing low-level Windows settings, this tool is not for you yet.

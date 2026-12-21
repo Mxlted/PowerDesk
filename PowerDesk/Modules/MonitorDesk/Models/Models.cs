@@ -21,6 +21,12 @@ public sealed class MonitorInfo
     public string WorkAreaLabel => $"{WorkWidth} x {WorkHeight} @ {WorkX},{WorkY}";
 }
 
+public sealed record MonitorTile(double Left, double Top, double Width, double Height, int Number, bool IsPrimary)
+{
+    public const double MapWidth = 256;
+    public const double MapHeight = 88;
+}
+
 public sealed class MonitorLayoutPreset
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");

@@ -15,7 +15,6 @@ using System.IO;
 using Microsoft.Win32;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
-using Screen = System.Windows.Forms.Screen;
 
 namespace PowerDesk.Modules.MonitorDesk.ViewModels;
 
@@ -25,10 +24,16 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
     private readonly JsonStorageService _storage;
     private readonly StatusService _status;
     private readonly RecentActionsService _recent;
-    private readonly DisplayLayoutService _displayLayout = new();
+    private readonly DisplayLayoutService _displayLayout;
     private readonly string _settingsPath;
     private MonitorDeskSettings _settings = new();
     private bool _settingsLoaded;
+    private bool _refreshPending;
+    private IReadOnlyList<MonitorLayoutDisplay>? _previous;
+    private bool _recovery;
+    private MonitorLayoutPlan? _presetPlan;
+    private MonitorLayoutPlan? _positionPlan;
+    private MonitorLayoutPlan? _restorePlan;
 
     /// <summary>Confirmation prompt used before destructive actions; replaceable for tests.</summary>
     internal IConfirmationService Confirmation { get; set; } = new ConfirmationService();
@@ -37,25 +42,25 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
     public ObservableCollection<MonitorLayoutPreset> LayoutPresets { get; } = new();
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ApplySelectedMonitorPositionCommand))]
     private MonitorInfo? _selectedMonitor;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ApplyLayoutCommand))]
     [NotifyCanExecuteChangedFor(nameof(RemoveLayoutCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportLayoutCommand))]
-    [NotifyPropertyChangedFor(nameof(SelectedLayoutSummary))]
     [NotifyPropertyChangedFor(nameof(IsSelectedLayoutActive))]
     private MonitorLayoutPreset? _selectedLayout;
 
-    [ObservableProperty] private DateTime? _lastRefresh;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyMessage))]
+    private DateTime? _lastRefresh;
     [ObservableProperty] private string _newLayoutName = string.Empty;
-    [ObservableProperty] private int _editX;
-    [ObservableProperty] private int _editY;
+    [ObservableProperty] private string _editX = string.Empty;
+    [ObservableProperty] private string _editY = string.Empty;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ApplySelectedMonitorPositionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ApplyLayoutCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestorePreviousCommand))]
     [NotifyCanExecuteChangedFor(nameof(RemoveLayoutCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveCurrentLayoutCommand))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
@@ -63,26 +68,39 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
 
     /// <summary>Validation or apply problem shown inline; empty when there is nothing to report.</summary>
     [ObservableProperty] private string _layoutWarning = string.Empty;
+    [ObservableProperty] private string _readWarning = string.Empty;
 
     public int MonitorCount => Monitors.Count;
     public int LayoutCount => LayoutPresets.Count;
     public bool HasMonitors => Monitors.Count > 0;
+    public string EmptyMessage => LastRefresh is null ? "Display information unavailable." : "No displays detected. Refresh to scan again.";
     public bool HasLayouts => LayoutPresets.Count > 0;
     public int VirtualX => MonitorLayoutLogic.VirtualBounds(Monitors).X;
     public int VirtualY => MonitorLayoutLogic.VirtualBounds(Monitors).Y;
     public int VirtualWidth => MonitorLayoutLogic.VirtualBounds(Monitors).Width;
     public int VirtualHeight => MonitorLayoutLogic.VirtualBounds(Monitors).Height;
     public string VirtualBoundsLabel => Monitors.Count == 0 ? "-" : $"{VirtualWidth} x {VirtualHeight} @ {VirtualX},{VirtualY}";
-    public string SelectedLayoutSummary => SelectedLayout is null ? string.Empty : SelectedLayout.Summary;
+    public string? LayoutPreview => _presetPlan?.Preview;
+    public MonitorTile[]? CurrentMap { get; private set; }
+    public MonitorTile[]? ProposedMap { get; private set; }
+    public string? PositionPreview => _positionPlan?.Preview;
+    public string? RestorePreview => _restorePlan?.Preview;
     public bool IsSelectedLayoutActive => SelectedLayout is not null && MonitorLayoutLogic.LayoutMatches(SelectedLayout, Monitors);
 
     public MonitorDeskViewModel(ILogger log, JsonStorageService storage, StatusService status, RecentActionsService recent)
+        : this(log, storage, status, recent, new WindowsDisplayApi(), PathService.ModuleSettingsFile("MonitorDesk"))
+    {
+    }
+
+    internal MonitorDeskViewModel(ILogger log, JsonStorageService storage, StatusService status, RecentActionsService recent,
+        IDisplayApi api, string settingsPath)
     {
         _log = log;
         _storage = storage;
         _status = status;
         _recent = recent;
-        _settingsPath = PathService.ModuleSettingsFile("MonitorDesk");
+        _displayLayout = new DisplayLayoutService(api);
+        _settingsPath = settingsPath;
     }
 
     public async Task InitializeAsync()
@@ -96,9 +114,9 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
             MonitorLayoutLogic.NormalizeDisplayNumbers(preset);
             LayoutPresets.Add(preset);
         }
-        SelectedLayout = LayoutPresets.FirstOrDefault();
         _settingsLoaded = true;
         RefreshCore(announce: false);
+        SelectedLayout = LayoutPresets.FirstOrDefault(MatchesCurrentDisplays) ?? LayoutPresets.FirstOrDefault();
         RaiseLayoutCounts();
 
         // Follow the OS: plugging a monitor in, changing resolution in Windows Settings or another
@@ -119,82 +137,92 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         // Raised on the SystemEvents thread; the collections must be touched on the dispatcher.
         UiDispatcher.Post(() =>
         {
-            if (IsBusy) return; // an apply in progress refreshes when it finishes
-            RefreshCore(announce: false);
+            if (IsBusy) _refreshPending = true;
+            else RefreshCore(announce: false);
         });
     }
 
     private bool CanRefresh() => !IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanRefresh))]
-    public void Refresh() => RefreshCore(announce: true);
-
-    /// <param name="announce">False when the refresh is a side effect (startup, apply, OS notification) whose own status message must stay visible.</param>
-    private void RefreshCore(bool announce)
+    public void Refresh()
     {
+        if (!IsBusy) RefreshCore(announce: true);
+    }
+
+    private void RefreshCore(bool announce, IReadOnlyList<MonitorInfo>? readback = null)
+    {
+        var selected = SelectedMonitor;
+        var x = EditX;
+        var y = EditY;
+        IReadOnlyList<MonitorInfo> fresh;
         try
         {
-            var selectedDevice = SelectedMonitor?.DeviceName;
-            var fresh = ReadScreens();
-
-            Monitors.Clear();
-            foreach (var monitor in fresh) Monitors.Add(monitor);
-
-            SelectedMonitor = Monitors.FirstOrDefault(m => string.Equals(m.DeviceName, selectedDevice, StringComparison.OrdinalIgnoreCase))
-                ?? Monitors.FirstOrDefault(m => m.IsPrimary)
-                ?? Monitors.FirstOrDefault();
+            fresh = readback is null || _refreshPending ? _displayLayout.Read() : readback;
             LastRefresh = DateTime.Now;
-            RaiseCounts();
-            SelectMatchingLayout();
-            if (announce) _status.Set($"MonitorDesk refreshed {Monitors.Count} display(s).", StatusKind.Success);
+            ReadWarning = MonitorLayoutLogic.DeviceProblem(fresh.Select(m => m.DeviceName)) ?? string.Empty;
+            if (announce)
+            {
+                if (!_recovery) LayoutWarning = string.Empty;
+                if (ReadWarning.Length != 0) _status.Set(ReadWarning, StatusKind.Warning);
+                else _status.Set($"MonitorDesk refreshed {fresh.Count} display(s).", StatusKind.Success);
+            }
         }
         catch (Exception ex)
         {
             _log.Error("MonitorDesk refresh", ex);
-            RaiseCounts();
-            _status.Set("MonitorDesk refresh failed. See logs.", StatusKind.Error);
+            fresh = [];
+            LastRefresh = null;
+            ReadWarning = $"Could not read displays. {ex.Message} Refresh to try again.";
+            if (announce) _status.Set(ReadWarning, StatusKind.Error);
         }
-    }
 
-    /// <summary>
-    /// Reads the connected screens in physical pixels. Monitor numbers come from the GDI device name
-    /// (\\.\DISPLAYn) so they stay stable when displays are rearranged, matching Windows' own numbering.
-    /// </summary>
-    private static List<MonitorInfo> ReadScreens()
-    {
-        var screens = Screen.AllScreens.ToList();
-        var list = new List<MonitorInfo>(screens.Count);
-        for (var i = 0; i < screens.Count; i++)
+        _refreshPending = false;
+        SelectedMonitor = null;
+        Monitors.Clear();
+        foreach (var monitor in fresh) Monitors.Add(monitor);
+        var same = Monitors.FirstOrDefault(m => string.Equals(m.DeviceName, selected?.DeviceName, StringComparison.OrdinalIgnoreCase));
+        SelectedMonitor = same ?? Monitors.FirstOrDefault(m => m.IsPrimary) ?? Monitors.FirstOrDefault();
+        if (same is not null && selected is not null && selected.X == same.X && selected.Y == same.Y && selected.IsPrimary == same.IsPrimary)
         {
-            var screen = screens[i];
-            list.Add(new MonitorInfo
-            {
-                DisplayNumber = MonitorLayoutLogic.DisplayNumberOrIndex(screen.DeviceName, i),
-                DeviceName = screen.DeviceName,
-                IsPrimary = screen.Primary,
-                X = screen.Bounds.X,
-                Y = screen.Bounds.Y,
-                Width = screen.Bounds.Width,
-                Height = screen.Bounds.Height,
-                WorkX = screen.WorkingArea.X,
-                WorkY = screen.WorkingArea.Y,
-                WorkWidth = screen.WorkingArea.Width,
-                WorkHeight = screen.WorkingArea.Height,
-                BitsPerPixel = screen.BitsPerPixel,
-            });
+            EditX = x;
+            EditY = y;
         }
-
-        return list
-            .OrderBy(m => m.DisplayNumber)
-            .ThenBy(m => m.DeviceName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        RaiseCounts();
+        UpdateLayoutPreview();
+        _restorePlan = _previous is null || LastRefresh is null ? null : MonitorLayoutPlan.ForRestore(_previous, Monitors, _recovery);
+        OnPropertyChanged(nameof(RestorePreview));
+        RestorePreviousCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnSelectedMonitorChanged(MonitorInfo? value)
     {
-        if (value is null) return;
-        EditX = value.X;
-        EditY = value.Y;
+        EditX = value?.X.ToString() ?? string.Empty;
+        EditY = value?.Y.ToString() ?? string.Empty;
+        UpdatePositionPreview();
+    }
+
+    partial void OnEditXChanged(string value) => UpdatePositionPreview();
+    partial void OnEditYChanged(string value) => UpdatePositionPreview();
+    partial void OnSelectedLayoutChanged(MonitorLayoutPreset? value) => UpdateLayoutPreview();
+
+    private void UpdatePositionPreview()
+    {
+        _positionPlan = SelectedMonitor is null ? null : MonitorLayoutPlan.ForPosition(SelectedMonitor, EditX, EditY, Monitors);
+        OnPropertyChanged(nameof(PositionPreview));
+        ApplySelectedMonitorPositionCommand.NotifyCanExecuteChanged();
+    }
+
+    private void UpdateLayoutPreview()
+    {
+        _presetPlan = SelectedLayout is null || LastRefresh is null ? null : MonitorLayoutPlan.ForPreset(SelectedLayout, Monitors);
+        (CurrentMap, ProposedMap) = _presetPlan is { CanApply: true }
+            ? MonitorLayoutLogic.PreviewMaps(Monitors, _presetPlan.Target)
+            : (null, null);
+        OnPropertyChanged(nameof(CurrentMap));
+        OnPropertyChanged(nameof(ProposedMap));
+        OnPropertyChanged(nameof(LayoutPreview));
+        ApplyLayoutCommand.NotifyCanExecuteChanged();
     }
 
     private void RaiseCounts()
@@ -238,12 +266,12 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         }
     }
 
-    private bool CanSaveCurrentLayout() => !IsBusy && Monitors.Count > 0;
+    private bool CanSaveCurrentLayout() => !IsBusy && Monitors.Count > 0 && ReadWarning.Length == 0;
 
     [RelayCommand(CanExecute = nameof(CanSaveCurrentLayout))]
     private async Task SaveCurrentLayoutAsync()
     {
-        if (Monitors.Count == 0)
+        if (!CanSaveCurrentLayout())
         {
             _status.Set("Refresh monitors before saving a layout.", StatusKind.Warning);
             return;
@@ -255,118 +283,38 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         {
             Name = name,
             CreatedAt = DateTime.Now,
-            Displays = Monitors.Select(m => new MonitorLayoutDisplay
-            {
-                DisplayNumber = m.DisplayNumber,
-                DeviceName = m.DeviceName,
-                IsPrimary = m.IsPrimary,
-                X = m.X,
-                Y = m.Y,
-                Width = m.Width,
-                Height = m.Height,
-            }).ToList(),
+            Displays = MonitorLayoutLogic.BuildTargetLayout(Monitors, []),
         };
 
         LayoutPresets.Insert(0, preset);
         SelectedLayout = preset;
         NewLayoutName = string.Empty;
-        LayoutWarning = string.Empty;
         RaiseLayoutCounts();
         if (!await SaveAsync()) return;
         _recent.Add("MonitorDesk", $"Saved layout {preset.Name}.");
         _status.Set($"Monitor layout \"{preset.Name}\" saved.", StatusKind.Success);
     }
 
-    private bool CanApplySelectedMonitorPosition() => !IsBusy && SelectedMonitor is not null;
+    private bool CanApplySelectedMonitorPosition() => !IsBusy && _positionPlan?.CanApply == true;
 
     [RelayCommand(CanExecute = nameof(CanApplySelectedMonitorPosition))]
-    private async Task ApplySelectedMonitorPositionAsync()
-    {
-        var monitor = SelectedMonitor;
-        if (monitor is null)
-        {
-            _status.Set("Select a display first.", StatusKind.Warning);
-            return;
-        }
+    private Task ApplySelectedMonitorPositionAsync()
+        => RunApplyAsync(_positionPlan, "Apply display position", $"Move {SelectedMonitor?.DisplayLabel} to {EditX},{EditY}?",
+            $"Moved {SelectedMonitor?.DisplayLabel} to {EditX},{EditY}.");
 
-        var x = EditX;
-        var y = EditY;
-        if (x == monitor.X && y == monitor.Y)
-        {
-            _status.Set($"{monitor.DisplayLabel} is already at {x},{y}.", StatusKind.Info);
-            return;
-        }
-
-        var target = MonitorLayoutLogic.BuildTargetLayout(Monitors,
-            [new MonitorLayoutDisplay { DeviceName = monitor.DeviceName, DisplayNumber = monitor.DisplayNumber, IsPrimary = monitor.IsPrimary, X = x, Y = y }]);
-
-        if (!ValidateOrWarn(target)) return;
-
-        await RunApplyAsync(
-            () => _displayLayout.ApplyPositions(target),
-            $"Moved {monitor.DisplayLabel} to {x},{y}.",
-            "Display position applied.",
-            "Windows rejected that display position.");
-    }
-
-    private bool CanApplyLayout(MonitorLayoutPreset? preset) => !IsBusy && (preset ?? SelectedLayout) is not null;
+    private bool CanApplyLayout() => !IsBusy && _presetPlan?.CanApply == true;
 
     [RelayCommand(CanExecute = nameof(CanApplyLayout))]
-    private async Task ApplyLayoutAsync(MonitorLayoutPreset? preset)
-    {
-        preset ??= SelectedLayout;
-        if (preset is null)
-        {
-            _status.Set("Choose a saved layout first.", StatusKind.Warning);
-            return;
-        }
+    private Task ApplyLayoutAsync()
+        => RunApplyAsync(_presetPlan, "Apply monitor layout", $"Apply layout \"{SelectedLayout}\"?",
+            $"Applied layout \"{SelectedLayout}\".");
 
-        if (Monitors.Count == 0)
-        {
-            _status.Set("Refresh monitors before applying a layout.", StatusKind.Warning);
-            return;
-        }
+    private bool CanRestorePrevious() => !IsBusy && _restorePlan?.CanApply == true;
 
-        var pairs = MonitorLayoutLogic.MatchPresetToMonitors(preset, Monitors, requireAll: false);
-        if (pairs.Count == 0)
-        {
-            LayoutWarning = "None of the saved displays are connected right now.";
-            _status.Set("None of the saved displays match the connected monitors.", StatusKind.Warning);
-            return;
-        }
-
-        var overrides = pairs.Select(p => new MonitorLayoutDisplay
-        {
-            DisplayNumber = p.Monitor.DisplayNumber,
-            DeviceName = p.Monitor.DeviceName,
-            IsPrimary = p.Saved.IsPrimary,
-            X = p.Saved.X,
-            Y = p.Saved.Y,
-            Width = p.Monitor.Width,
-            Height = p.Monitor.Height,
-        }).ToList();
-
-        var target = MonitorLayoutLogic.BuildTargetLayout(Monitors, overrides);
-        if (!ValidateOrWarn(target)) return;
-
-        if (MonitorLayoutLogic.LayoutMatches(preset, Monitors))
-        {
-            LayoutWarning = string.Empty;
-            _status.Set($"Layout \"{preset.Name}\" is already active.", StatusKind.Info);
-            return;
-        }
-
-        var skipped = preset.Displays.Count - pairs.Count;
-        var suffix = skipped == 0 ? string.Empty : $" Skipped {skipped} saved display(s) that are not connected.";
-
-        var applied = await RunApplyAsync(
-            () => _displayLayout.ApplyPositions(target),
-            $"Applied layout {preset.Name}.",
-            $"Monitor layout \"{preset.Name}\" applied.{suffix}",
-            "Windows rejected that monitor layout.");
-
-        if (applied) await SaveAsync();
-    }
+    [RelayCommand(CanExecute = nameof(CanRestorePrevious))]
+    private Task RestorePreviousAsync()
+        => RunApplyAsync(_restorePlan, "Restore previous layout", "Restore the layout from before the last change?",
+            "Restored the previous monitor layout.", restore: true);
 
     private bool CanRemoveLayout(MonitorLayoutPreset? preset) => !IsBusy && (preset ?? SelectedLayout) is not null;
 
@@ -374,7 +322,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
     private async Task RemoveLayoutAsync(MonitorLayoutPreset? preset)
     {
         preset ??= SelectedLayout;
-        if (preset is null) return;
+        if (IsBusy || preset is null) return;
 
         if (!Confirmation.Confirm($"Remove saved layout \"{preset.Name}\"?", "Remove layout", destructive: true))
             return;
@@ -386,7 +334,6 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
             SelectedLayout = LayoutPresets.FirstOrDefault(MatchesCurrentDisplays)
                 ?? (LayoutPresets.Count == 0 ? null : LayoutPresets[Math.Clamp(index, 0, LayoutPresets.Count - 1)]);
         }
-        LayoutWarning = string.Empty;
         RaiseLayoutCounts();
         if (!await SaveAsync()) return;
         _recent.Add("MonitorDesk", $"Removed layout {preset.Name}.");
@@ -456,6 +403,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
     /// </summary>
     public async Task ImportLayoutsFromPathsAsync(IEnumerable<string>? paths)
     {
+        if (IsBusy) return;
         var candidates = (paths ?? [])
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => p.Trim())
@@ -502,7 +450,6 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         if (imported.Count > 0)
         {
             SelectedLayout = imported[0];
-            LayoutWarning = string.Empty;
             RaiseLayoutCounts();
             if (!await SaveAsync()) return;
             _recent.Add("MonitorDesk", imported.Count == 1
@@ -513,7 +460,7 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         var summary = imported.Count switch
         {
             0 => "No layouts were imported.",
-            1 => $"Imported layout \"{imported[0].Name}\". Press Apply to use it.",
+            1 => $"Imported layout \"{imported[0].Name}\". Review the layout before applying.",
             _ => $"Imported {imported.Count} layouts.",
         };
         if (problems.Count > 0) summary += $" {string.Join(" ", problems.Select(p => p.TrimEnd('.') + "."))}";
@@ -534,47 +481,53 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         }
     }
 
-    /// <summary>Runs a display change off the UI thread, then refreshes. Returns true when Windows accepted it.</summary>
-    private async Task<bool> RunApplyAsync(Func<DisplayLayoutService.ApplyResult> apply, string recentText, string successText, string failureText)
+    private async Task RunApplyAsync(MonitorLayoutPlan? plan, string title, string question, string success, bool restore = false)
     {
-        if (IsBusy) return false;
+        if (IsBusy || plan is not { CanApply: true }) return;
+        var before = MonitorLayoutLogic.BuildTargetLayout(Monitors, []);
         IsBusy = true;
         try
         {
-            var result = await Task.Run(apply);
-            LayoutWarning = string.Empty;
-            _recent.Add("MonitorDesk", recentText);
-            var restart = result.RestartRequired ? " Windows reports a restart is required." : string.Empty;
-            _status.Set(successText + restart, result.RestartRequired ? StatusKind.Warning : StatusKind.Success);
-            return true;
+            if (!Confirmation.Confirm($"{question}\n\n{plan.Preview}", title))
+            {
+                _status.Set("Display change cancelled.");
+                return;
+            }
+
+            var result = await Task.Run(() => _displayLayout.ApplyPositions(before, plan.Target));
+            if (result.Outcome == LayoutOutcome.Applied)
+            {
+                _previous = restore ? null : before;
+                _recovery = false;
+                LayoutWarning = string.Empty;
+                _recent.Add("MonitorDesk", success);
+                _status.Set(success, StatusKind.Success);
+            }
+            else
+            {
+                if (result.Outcome is LayoutOutcome.RecoveryRequired or LayoutOutcome.RestartRequired)
+                {
+                    if (!restore) _previous = before;
+                    _recovery = true;
+                }
+                LayoutWarning = result.Message;
+                _log.Warn($"MonitorDesk: {result.Message}");
+                _status.Set(result.Message, result.Outcome == LayoutOutcome.RestartRequired ? StatusKind.Warning : StatusKind.Error);
+            }
+            RefreshCore(announce: false, result.Readback);
         }
         catch (Exception ex)
         {
             _log.Error("MonitorDesk apply", ex);
-            LayoutWarning = ex.Message;
-            _status.Set($"{failureText} See logs.", StatusKind.Error);
-            return false;
+            LayoutWarning = $"Display change interrupted. {ex.Message} Check Display settings.";
+            _status.Set(LayoutWarning, StatusKind.Error);
+            _refreshPending = true;
         }
         finally
         {
             IsBusy = false;
-            // Quiet: the apply outcome set just above must stay in the status bar, not "refreshed N display(s)".
-            RefreshCore(announce: false);
+            if (_refreshPending) RefreshCore(announce: false);
         }
-    }
-
-    private bool ValidateOrWarn(IReadOnlyList<MonitorLayoutDisplay> target)
-    {
-        var problems = MonitorLayoutLogic.Validate(target);
-        if (problems.Count == 0)
-        {
-            LayoutWarning = string.Empty;
-            return true;
-        }
-
-        LayoutWarning = string.Join(" ", problems);
-        _status.Set(problems[0], StatusKind.Warning);
-        return false;
     }
 
     private async Task<bool> SaveAsync()
@@ -583,20 +536,6 @@ public sealed partial class MonitorDeskViewModel : ObservableObject
         if (_settingsLoaded && await _storage.SaveAsync(_settingsPath, _settings)) return true;
         _status.Set("Layout changes are in memory only. PowerDesk could not save them.", StatusKind.Warning);
         return false;
-    }
-
-    /// <summary>
-    /// Selects the preset that matches the current arrangement. When nothing matches, the user's
-    /// existing selection is kept (falling back to the first preset) instead of being cleared.
-    /// </summary>
-    private void SelectMatchingLayout()
-    {
-        var match = LayoutPresets.FirstOrDefault(MatchesCurrentDisplays);
-        if (match is not null)
-            SelectedLayout = match;
-        else if (SelectedLayout is null || !LayoutPresets.Contains(SelectedLayout))
-            SelectedLayout = LayoutPresets.FirstOrDefault();
-        OnPropertyChanged(nameof(IsSelectedLayoutActive));
     }
 
     private bool MatchesCurrentDisplays(MonitorLayoutPreset preset)

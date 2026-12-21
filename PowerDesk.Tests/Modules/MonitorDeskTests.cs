@@ -159,6 +159,122 @@ public sealed class MonitorDeskTests
         Assert.False(MonitorLayoutLogic.LayoutMatches(fewer, monitors));
     }
 
+    // ---------- preview and matching safety ----------
+
+    [Fact]
+    public void PreviewMaps_KeepCommonScaleAndOffsetNegativePositionsIntoView()
+    {
+        var current = new[] { Monitor("A1", 0, 0, primary: true), Monitor("B2", 1920, 0) };
+        var target = new[] { Display("A1", -300, -1080), Display("B2", 0, 0, primary: true) };
+        var (now, after) = MonitorLayoutLogic.PreviewMaps(current, target);
+        Assert.True(now[0].IsPrimary);
+        Assert.True(after[1].IsPrimary);
+        Assert.Equal(now[0].Left + now[0].Width, now[1].Left, 6);
+        Assert.Equal(now[0].Width, after[0].Width);
+        Assert.Equal(after[0].Top + after[0].Height, after[1].Top, 6);
+        Assert.True(after[0].Left < after[1].Left);
+        Assert.All(now.Concat(after), tile =>
+        {
+            Assert.InRange(tile.Left, 0, MonitorTile.MapWidth - tile.Width);
+            Assert.InRange(tile.Top, 0, MonitorTile.MapHeight - tile.Height);
+        });
+    }
+
+    [Fact]
+    public void Preview_DuplicateSavedNameCannotFallBackToAnotherDisplay()
+    {
+        var preset = Preset(Display("A", 0, 0, primary: true), Display("a", -1920, 0, number: 2));
+        var monitors = new[] { Monitor("A", 0, 0, primary: true), Monitor("B2", 1920, 0) };
+        var plan = MonitorLayoutPlan.ForPreset(preset, monitors);
+
+        Assert.False(plan.CanApply);
+        Assert.Contains("Ambiguous", plan.Preview);
+        Assert.Empty(plan.Target);
+        Assert.Empty(MonitorLayoutLogic.MatchPresetToMonitors(preset, monitors, requireAll: false));
+        Assert.False(MonitorLayoutLogic.LayoutMatches(preset, monitors));
+    }
+
+    [Fact]
+    public void Preview_AmbiguousConnectedNamesBlockSavedAndManualChanges()
+    {
+        var monitors = new[] { Monitor("A", 0, 0, primary: true), Monitor("a", 1920, 0) };
+        var plan = MonitorLayoutPlan.ForPreset(Preset(Display("A", 0, 0, primary: true)), monitors);
+        Assert.False(plan.CanApply);
+        Assert.Contains("Ambiguous", plan.Preview);
+        Assert.False(MonitorLayoutPlan.ForPosition(monitors[1], "-1920", "0", monitors).CanApply);
+    }
+
+    [Fact]
+    public void Preview_NumberFallbackRejectsMultipleCandidatesOrMultipleRequests()
+    {
+        var a = Monitor("A1", 0, 0, primary: true);
+        var b = Monitor("B2", 1920, 0);
+        var c = Monitor("C2", 3840, 0);
+        var old = Display("OLD", -1920, 0, number: 2);
+        var other = Display("OTHER", 1920, 0, number: 2);
+        foreach (var plan in new[]
+        {
+            MonitorLayoutPlan.ForPreset(Preset(old), [a, b, c]),
+            MonitorLayoutPlan.ForPreset(Preset(old), [c, b, a]),
+            MonitorLayoutPlan.ForPreset(Preset(old, other), [a, b]),
+            MonitorLayoutPlan.ForPreset(Preset(other, old), [a, b]),
+        })
+        {
+            Assert.False(plan.CanApply);
+            Assert.Contains("Ambiguous match for monitor 2", plan.Preview);
+        }
+    }
+
+    [Fact]
+    public void Preview_ReservesExactNamesBeforeFallbackAndExplainsResolutionDifferences()
+    {
+        var layout = Preset(Display("OLD", -1920, 0, w: 1280, number: 2), Display("b2", 1920, 0));
+        var plan = MonitorLayoutPlan.ForPreset(layout,
+            [Monitor("A1", 0, 0, primary: true), Monitor("B2", 1920, 0), Monitor("C2", 3840, 0)]);
+
+        Assert.True(plan.CanApply);
+        Assert.Contains("OLD matched C2 by number", plan.Preview);
+        Assert.Contains("keep 1920 x 1080", plan.Preview);
+        Assert.Contains("3840,0 Secondary → -1920,0 Secondary", plan.Preview);
+        Assert.Equal("C2", plan.Target.Single(d => d.X == -1920).DeviceName);
+        Assert.Equal(1920, plan.Target.Single(d => d.DeviceName == "B2").X);
+    }
+
+    [Fact]
+    public void Preview_SavedSizeOnlyAndUnchangedSubsetAreNotApplicable()
+    {
+        var plan = MonitorLayoutPlan.ForPreset(Preset(Display("A1", 0, 0, w: 1280, primary: true)),
+            [Monitor("A1", 0, 0, primary: true), Monitor("B2", 1920, 0)]);
+        Assert.False(plan.CanApply);
+        Assert.Contains("already match", plan.Preview);
+        Assert.Contains("saved at 1280 x 1080", plan.Preview);
+    }
+
+    [Fact]
+    public void Preview_MissingSavedMonitorBlocksOtherwiseValidPartialMove()
+    {
+        var preset = Preset(Display("A1", 0, 0, primary: true), Display("B2", -1920, 0), Display("C3", 1920, 0));
+        var plan = MonitorLayoutPlan.ForPreset(preset, [Monitor("A1", 0, 0, primary: true), Monitor("B2", 1920, 0)]);
+        Assert.False(plan.CanApply);
+        Assert.Empty(plan.Target);
+        Assert.Contains("C3 is not connected", plan.Preview);
+    }
+
+    [Theory]
+    [InlineData("2147483647", "0", "coordinate range")]
+    [InlineData("1920", "-2147483648", "does not touch")]
+    [InlineData("0", "0", "overlaps")]
+    [InlineData("-", "-5", "whole number")]
+    [InlineData("1920", "1.5", "whole number")]
+    [InlineData("-1920", "", "whole number")]
+    public void Preview_InvalidPositionExplainsWhyApplyIsDisabled(string x, string y, string explanation)
+    {
+        var secondary = Monitor("B2", 1920, 0);
+        var plan = MonitorLayoutPlan.ForPosition(secondary, x, y, [Monitor("A1", 0, 0, primary: true), secondary]);
+        Assert.False(plan.CanApply);
+        Assert.Contains(explanation, plan.Preview);
+    }
+
     // ---------- target layout construction ----------
 
     [Fact]

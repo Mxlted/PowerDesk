@@ -16,8 +16,7 @@ internal static class MonitorLayoutLogic
 
     /// <summary>
     /// Extracts the trailing number from a GDI display device name such as <c>\\.\DISPLAY3</c>.
-    /// This is the number Windows itself shows in Display settings, and unlike a position-based
-    /// index it does not change when monitors are rearranged. Returns 0 when it cannot be parsed.
+    /// This is a useful label, not a hardware identifier. Returns 0 when it cannot be parsed.
     /// </summary>
     public static int ParseDisplayNumber(string? deviceName)
     {
@@ -37,55 +36,79 @@ internal static class MonitorLayoutLogic
     }
 
     /// <summary>
-    /// Matches each saved display to a connected monitor. Device names win; a saved display whose
-    /// device name is not connected falls back to its monitor number, but only to a monitor that no
-    /// other saved display already claims by name. Each monitor is used at most once.
-    /// Returns an empty list when <paramref name="requireAll"/> is set and any display is unmatched.
+    /// Reserve exact names first. Number fallback must be unique in both directions among
+    /// remaining displays, so reordering a file cannot change which monitor gets moved.
     /// </summary>
     public static List<(MonitorLayoutDisplay Saved, MonitorInfo Monitor)> MatchPresetToMonitors(
-        MonitorLayoutPreset preset, IReadOnlyList<MonitorInfo> monitors, bool requireAll)
+        MonitorLayoutPreset preset, IReadOnlyList<MonitorInfo> monitors, bool requireAll, List<string>? problems = null)
     {
-        var result = new List<(MonitorLayoutDisplay, MonitorInfo)>();
-        if (preset.Displays.Count == 0 || monitors.Count == 0)
-            return result;
-
-        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var byName = new Dictionary<MonitorLayoutDisplay, MonitorInfo>();
-
-        // Pass 1: exact device-name matches.
-        foreach (var saved in preset.Displays)
+        var problem = DeviceProblem(monitors.Select(m => m.DeviceName))
+            ?? DeviceProblem(preset.Displays.Select(d => d.DeviceName).Where(n => !string.IsNullOrWhiteSpace(n)));
+        if (problem is not null)
         {
-            if (string.IsNullOrWhiteSpace(saved.DeviceName)) continue;
-            var monitor = monitors.FirstOrDefault(m =>
-                string.Equals(m.DeviceName, saved.DeviceName, StringComparison.OrdinalIgnoreCase));
-            if (monitor is null || !claimed.Add(monitor.DeviceName)) continue;
-            byName[saved] = monitor;
+            problems?.Add(problem);
+            return [];
         }
 
-        // Pass 2: number fallback for anything still unmatched.
+        var byName = monitors.ToDictionary(m => m.DeviceName, StringComparer.OrdinalIgnoreCase);
+        var reserved = preset.Displays.Select(d => d.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var candidates = monitors.Where(m => !reserved.Contains(m.DeviceName)).ToLookup(m => m.DisplayNumber);
+        var requests = preset.Displays.Where(d => !byName.ContainsKey(d.DeviceName)).ToLookup(d => d.DisplayNumber);
+        var result = new List<(MonitorLayoutDisplay, MonitorInfo)>();
         foreach (var saved in preset.Displays)
         {
-            if (byName.TryGetValue(saved, out var matched))
+            if (byName.TryGetValue(saved.DeviceName, out var matched))
             {
                 result.Add((saved, matched));
                 continue;
             }
 
-            var candidate = saved.DisplayNumber > 0
-                ? monitors.FirstOrDefault(m => m.DisplayNumber == saved.DisplayNumber && !claimed.Contains(m.DeviceName))
-                : null;
-
-            if (candidate is null)
+            var number = saved.DisplayNumber;
+            if (number <= 0 || !candidates.Contains(number))
             {
-                if (requireAll) return new List<(MonitorLayoutDisplay, MonitorInfo)>();
-                continue;
+                var name = string.IsNullOrWhiteSpace(saved.DeviceName) ? Label(saved) : saved.DeviceName;
+                problems?.Add($"{name} is not connected. Reconnect the display and refresh.");
             }
-
-            claimed.Add(candidate.DeviceName);
-            result.Add((saved, candidate));
+            else if (candidates[number].Count() != 1 || requests[number].Count() != 1)
+            {
+                problems?.Add($"Ambiguous match for monitor {number}. More than one display uses this number.");
+                return [];
+            }
+            else
+            {
+                result.Add((saved, candidates[number].Single()));
+            }
         }
+        return requireAll && result.Count != preset.Displays.Count ? [] : result;
+    }
 
-        return result;
+    public static string? DeviceProblem(IEnumerable<string> devices)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var device in devices)
+        {
+            if (string.IsNullOrWhiteSpace(device)) return "A display has no device name. Refresh the displays.";
+            if (!names.Add(device)) return $"Ambiguous layout. The device name {device} occurs more than once.";
+        }
+        return null;
+    }
+
+    // Preflight, readback and restore must never substitute a different device by number.
+    public static string? Difference(IReadOnlyList<MonitorLayoutDisplay> expected, IReadOnlyList<MonitorInfo> actual,
+        bool comparePositions = true)
+    {
+        var problem = DeviceProblem(expected.Select(d => d.DeviceName)) ?? DeviceProblem(actual.Select(m => m.DeviceName));
+        if (problem is not null) return problem;
+        foreach (var display in expected)
+        {
+            var monitor = actual.FirstOrDefault(m => string.Equals(m.DeviceName, display.DeviceName, StringComparison.OrdinalIgnoreCase));
+            if (monitor is null) return $"{display.DeviceName} is not connected. Reconnect the display and refresh.";
+            if (monitor.Width != display.Width || monitor.Height != display.Height)
+                return $"{monitor.DisplayLabel} changed resolution. Expected {display.Width} x {display.Height}, found {monitor.Width} x {monitor.Height}.";
+            if (comparePositions && (monitor.X != display.X || monitor.Y != display.Y || monitor.IsPrimary != display.IsPrimary))
+                return $"{monitor.DisplayLabel} was expected at {display.X},{display.Y} ({display.PrimaryLabel}) and is at {monitor.X},{monitor.Y} ({monitor.PrimaryLabel}).";
+        }
+        return expected.Count == actual.Count ? null : "Another display is connected. Review the connected displays.";
     }
 
     /// <summary>True when the preset describes exactly the current arrangement (same monitors, positions, sizes, primary).</summary>
@@ -113,10 +136,7 @@ internal static class MonitorLayoutLogic
     public static List<MonitorLayoutDisplay> BuildTargetLayout(
         IReadOnlyList<MonitorInfo> monitors, IEnumerable<MonitorLayoutDisplay> overrides)
     {
-        var overrideByDevice = overrides
-            .Where(o => !string.IsNullOrWhiteSpace(o.DeviceName))
-            .GroupBy(o => o.DeviceName, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+        var overrideByDevice = overrides.ToDictionary(o => o.DeviceName, StringComparer.OrdinalIgnoreCase);
 
         var overridesSetPrimary = overrideByDevice.Values.Any(o => o.IsPrimary);
         var target = new List<MonitorLayoutDisplay>(monitors.Count);
@@ -157,6 +177,8 @@ internal static class MonitorLayoutLogic
         {
             if (d.Width <= 0 || d.Height <= 0)
                 problems.Add($"{Label(d)} has an invalid size {d.Width} x {d.Height}.");
+            else if ((long)d.X + d.Width > int.MaxValue || (long)d.Y + d.Height > int.MaxValue)
+                problems.Add($"{Label(d)} extends beyond the coordinate range.");
         }
         if (problems.Count > 0) return problems;
 
@@ -212,12 +234,37 @@ internal static class MonitorLayoutLogic
     public static bool SharesEdge(MonitorLayoutDisplay a, MonitorLayoutDisplay b)
     {
         var horizontalTouch = a.X + a.Width == b.X || b.X + b.Width == a.X;
-        var verticalOverlap = Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y) > 0;
+        var verticalOverlap = Math.Min(a.Y + a.Height, b.Y + b.Height) > Math.Max(a.Y, b.Y);
         if (horizontalTouch && verticalOverlap) return true;
 
         var verticalTouch = a.Y + a.Height == b.Y || b.Y + b.Height == a.Y;
-        var horizontalOverlap = Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X) > 0;
+        var horizontalOverlap = Math.Min(a.X + a.Width, b.X + b.Width) > Math.Max(a.X, b.X);
         return verticalTouch && horizontalOverlap;
+    }
+
+    /// <summary>Fit both arrangements at a common scale, including displays above or left of the origin.</summary>
+    public static (MonitorTile[] Current, MonitorTile[] Proposed) PreviewMaps(
+        IReadOnlyList<MonitorInfo> monitors, IReadOnlyList<MonitorLayoutDisplay> target)
+    {
+        var current = BuildTargetLayout(monitors, []);
+        static (double Left, double Top, double Width, double Height) Bounds(IReadOnlyList<MonitorLayoutDisplay> layout)
+        {
+            var left = layout.Min(d => d.X);
+            var top = layout.Min(d => d.Y);
+            return (left, top, layout.Max(d => (double)d.X + d.Width) - left, layout.Max(d => (double)d.Y + d.Height) - top);
+        }
+
+        var now = Bounds(current);
+        var after = Bounds(target);
+        var scale = Math.Min(MonitorTile.MapWidth / Math.Max(now.Width, after.Width),
+            MonitorTile.MapHeight / Math.Max(now.Height, after.Height));
+        MonitorTile[] Fit(IReadOnlyList<MonitorLayoutDisplay> layout, (double Left, double Top, double Width, double Height) bounds)
+            => layout.Select(d => new MonitorTile(
+                (d.X - bounds.Left) * scale + (MonitorTile.MapWidth - bounds.Width * scale) / 2,
+                (d.Y - bounds.Top) * scale + (MonitorTile.MapHeight - bounds.Height * scale) / 2,
+                d.Width * scale, d.Height * scale, d.DisplayNumber, d.IsPrimary)).ToArray();
+
+        return (Fit(current, now), Fit(target, after));
     }
 
     public static (int X, int Y, int Width, int Height) VirtualBounds(IReadOnlyList<MonitorInfo> monitors)
