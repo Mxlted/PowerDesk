@@ -48,10 +48,7 @@ public sealed class DnsService
         if (processTimeout.HasValue) _processTimeout = processTimeout.Value;
     }
 
-    /// <summary>
-    /// Enumerates physical/virtual adapters (loopback and tunnels excluded) with their DNS servers,
-    /// gateways and IPv6 usability. Safe to call from a background thread.
-    /// </summary>
+    // Identity checks must include adapters hidden by the picker.
     public IReadOnlyList<DnsAdapter> GetAdapters() => _readAdapters();
 
     private IReadOnlyList<DnsAdapter> ReadWindowsAdapters()
@@ -67,8 +64,6 @@ public sealed class DnsService
 
         foreach (var adapter in interfaces)
         {
-            if (adapter.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
-                continue;
             if (string.IsNullOrWhiteSpace(adapter.Name))
                 continue;
 
@@ -79,10 +74,7 @@ public sealed class DnsService
             }
         }
 
-        return adapters
-            .OrderByDescending(a => a.IsUp)
-            .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        return adapters;
     }
 
     private DnsAdapter ReadAdapter(NetworkInterface adapter)
@@ -104,7 +96,7 @@ public sealed class DnsService
                 supportsIpv4 ? ReadManualServers(adapter.Id, AddressFamily.InterNetwork) : null),
             Ipv6 = new(DnsLogic.FormatAddresses(dns, AddressFamily.InterNetworkV6),
                 supportsIpv6 ? ReadManualServers(adapter.Id, AddressFamily.InterNetworkV6) : null),
-            GatewayAddresses = FormatGateways(gateways),
+            HasGateway = gateways.Any(g => !IPAddress.Any.Equals(g) && !IPAddress.IPv6Any.Equals(g)),
             HasIpv4 = supportsIpv4,
             HasIpv6 = supportsIpv6,
             HasUsableIpv6 = supportsIpv6 && DnsLogic.HasUsableIpv6(adapter.OperationalStatus, unicast, gateways),
@@ -134,8 +126,7 @@ public sealed class DnsService
         }
     }
 
-    // One scan after confirmation and one after every attempt. Each readback is
-    // also the preflight for the next step and the final one feeds the grid.
+    // Each readback also verifies the target before the next command.
     internal async Task<DnsApplyResult> ApplyProfileAsync(DnsApplyPlan plan)
     {
         if (plan.Error is not null) return new(false, plan.Error, null);
@@ -252,16 +243,6 @@ public sealed class DnsService
     private static string CollapseWhitespace(string text) =>
         string.Join(" ", (text ?? string.Empty)
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-
-    private static string FormatGateways(IEnumerable<IPAddress> gateways)
-    {
-        var list = gateways
-            .Where(g => !IPAddress.Any.Equals(g) && !IPAddress.IPv6Any.Equals(g))
-            .Select(g => g.ToString())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return list.Count == 0 ? "-" : string.Join(", ", list);
-    }
 
     private static Encoding? ResolveConsoleEncoding()
     {

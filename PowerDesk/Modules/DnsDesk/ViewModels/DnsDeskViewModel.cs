@@ -21,6 +21,7 @@ public sealed partial class DnsDeskViewModel : ObservableObject
     private readonly PermissionService _permissions;
     private readonly IConfirmationService _confirm;
     private readonly DnsService _dns;
+    private IReadOnlyList<DnsAdapter> _allAdapters = [];
     private DnsApplyPlan? _plan;
     private string? _lastAdapterId;
 
@@ -67,6 +68,9 @@ public sealed partial class DnsDeskViewModel : ObservableObject
     private DnsAdapter? _selectedAdapter;
 
     [ObservableProperty]
+    private bool _showAllAdapters;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCustomProfile))]
     private DnsProfile? _selectedProfile;
 
@@ -74,12 +78,10 @@ public sealed partial class DnsDeskViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(ApplyProfileCommand))]
     [NotifyCanExecuteChangedFor(nameof(FlushDnsCommand))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RelaunchAsAdminCommand))]
     private bool _isBusy;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(EmptyMessage))]
-    private DateTime? _lastRefresh;
-
+    [ObservableProperty] private bool _hasScan;
     [ObservableProperty] private string? _warning;
 
     [ObservableProperty] private string _customIpv4Primary = string.Empty;
@@ -89,13 +91,15 @@ public sealed partial class DnsDeskViewModel : ObservableObject
 
     public bool IsAdmin { get; }
     public bool IsCustomProfile => SelectedProfile?.IsCustom == true;
-    public int AdapterCount => Adapters.Count;
-    public int OnlineCount => Adapters.Count(a => a.IsUp);
+    public bool CanShowAllAdapters => ShowAllAdapters || _allAdapters.Any(a => !a.IsUp);
     public bool HasAdapters => Adapters.Count > 0;
-    public string EmptyMessage => LastRefresh is null ? "Adapter information unavailable" : "No network adapters found";
-    public string? Ipv4Preview => _plan?.Ipv4Preview;
-    public string? Ipv6Preview => _plan?.Ipv6Preview;
-    public string? PreviewNotice => _plan?.Error;
+    public string EmptyMessage => _allAdapters.Count == 0
+        ? "No network adapters found. Connect to a network and refresh."
+        : "No connected adapters. Connect and refresh, or select Show all adapters.";
+    public string? ProposedDns => DnsLogic.DescribeChange(_plan);
+    public string? PreviewNotice => IsCustomProfile && SelectedAdapter is { HasIpv4: false, HasUsableIpv6: false }
+        ? "Connect this adapter to an IPv6 network to enter custom DNS servers."
+        : _plan?.Error;
 
     public DnsDeskViewModel(
         ILogger log,
@@ -120,12 +124,11 @@ public sealed partial class DnsDeskViewModel : ObservableObject
         SelectedProfile = Profiles.FirstOrDefault();
     }
 
-    /// <summary>First adapter scan at startup: fills the grid without claiming the shared status bar.</summary>
     public Task InitializeAsync() => RefreshCoreAsync(announce: false);
 
-    private bool CanRefresh() => !IsBusy;
+    private bool IsIdle() => !IsBusy;
 
-    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     public Task RefreshAsync() => RefreshCoreAsync(announce: true);
 
     private async Task RefreshCoreAsync(bool announce)
@@ -134,11 +137,10 @@ public sealed partial class DnsDeskViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            var adapters = await Task.Run(_dns.GetAdapters);
-            ApplyAdapters(adapters);
+            ApplyAdapters(await Task.Run(_dns.GetAdapters));
             Warning = null;
             if (announce)
-                _status.Set($"DnsDesk found {adapters.Count} adapter(s), {adapters.Count(a => a.IsUp)} online.", StatusKind.Success);
+                _status.Set("DNS settings refreshed.", StatusKind.Success);
         }
         catch (Exception ex)
         {
@@ -155,17 +157,23 @@ public sealed partial class DnsDeskViewModel : ObservableObject
 
     private void ApplyAdapters(IReadOnlyList<DnsAdapter>? adapters)
     {
+        _allAdapters = adapters is null ? [] : DnsLogic.ConfigurableAdapters(adapters);
+        HasScan = adapters is not null;
+        UpdateAdapterList();
+    }
+
+    partial void OnShowAllAdaptersChanged(bool value) => UpdateAdapterList();
+
+    private void UpdateAdapterList()
+    {
         SelectedAdapter = null;
         Adapters.Clear();
-        if (adapters is not null)
-        {
-            foreach (var adapter in adapters) Adapters.Add(adapter);
-            SelectedAdapter = DnsLogic.SelectAfterRefresh(adapters, _lastAdapterId);
-        }
-        LastRefresh = adapters is null ? null : DateTime.Now;
-        OnPropertyChanged(nameof(AdapterCount));
-        OnPropertyChanged(nameof(OnlineCount));
+        foreach (var adapter in _allAdapters)
+            if (ShowAllAdapters || adapter.IsUp) Adapters.Add(adapter);
+        SelectedAdapter = DnsLogic.SelectAfterRefresh(Adapters, _lastAdapterId);
+        OnPropertyChanged(nameof(CanShowAllAdapters));
         OnPropertyChanged(nameof(HasAdapters));
+        OnPropertyChanged(nameof(EmptyMessage));
     }
 
     partial void OnSelectedAdapterChanged(DnsAdapter? value)
@@ -183,23 +191,28 @@ public sealed partial class DnsDeskViewModel : ObservableObject
 
     private void UpdatePreview()
     {
-        var profile = IsCustomProfile ? CustomProfile() : SelectedProfile;
-        _plan = SelectedAdapter is null || profile is null ? null : DnsLogic.PlanApply(SelectedAdapter, profile);
-        OnPropertyChanged(nameof(Ipv4Preview));
-        OnPropertyChanged(nameof(Ipv6Preview));
+        _plan = BuildPlan();
+        OnPropertyChanged(nameof(ProposedDns));
         OnPropertyChanged(nameof(PreviewNotice));
         ApplyProfileCommand.NotifyCanExecuteChanged();
     }
 
-    private DnsProfile CustomProfile() => new()
+    private DnsApplyPlan? BuildPlan()
     {
-        Name = "Custom",
-        IsCustom = true,
-        Ipv4Primary = CustomIpv4Primary,
-        Ipv4Secondary = CustomIpv4Secondary,
-        Ipv6Primary = CustomIpv6Primary,
-        Ipv6Secondary = CustomIpv6Secondary,
-    };
+        if (SelectedAdapter is not { } adapter || SelectedProfile is not { } profile) return null;
+        if (!profile.IsCustom) return DnsLogic.PlanApply(adapter, profile);
+
+        // Keep hidden fields in the draft only.
+        return DnsLogic.PlanApply(adapter, new DnsProfile
+        {
+            Name = profile.Name,
+            IsCustom = true,
+            Ipv4Primary = adapter.HasIpv4 ? CustomIpv4Primary : "",
+            Ipv4Secondary = adapter.HasIpv4 ? CustomIpv4Secondary : "",
+            Ipv6Primary = adapter.HasUsableIpv6 ? CustomIpv6Primary : "",
+            Ipv6Secondary = adapter.HasUsableIpv6 ? CustomIpv6Secondary : "",
+        });
+    }
 
     private bool CanApplyProfile() => !IsBusy && IsAdmin && _plan is { Error: null };
 
@@ -253,9 +266,7 @@ public sealed partial class DnsDeskViewModel : ObservableObject
         }
     }
 
-    private bool CanFlushDns() => !IsBusy;
-
-    [RelayCommand(CanExecute = nameof(CanFlushDns))]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task FlushDnsAsync()
     {
         if (IsBusy) return;
@@ -277,6 +288,6 @@ public sealed partial class DnsDeskViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void RelaunchAsAdmin() => _permissions.RequestElevation(_status);
 }

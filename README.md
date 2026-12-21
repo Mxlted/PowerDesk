@@ -72,7 +72,9 @@ Restoring a backup loads it into the editor. Review the entries and click **Save
 
 ### DnsDesk
 
-Pick a network adapter and compare its IPv4 and IPv6 servers with a preset, your own addresses or **Automatic (DHCP)**. Static profiles skip IPv6 if the adapter has no usable IPv6 route. Automatic can still clear manual IPv6 settings.
+DnsDesk lists connected adapters, including VPNs. Use **Show all adapters** to include disconnected ones. Select an adapter to see its current DNS servers.
+
+To change DNS, run PowerDesk as administrator. Choose a provider, **Custom** or **Automatic (DHCP)**, then select **Apply DNS** to review and confirm. Presets and custom servers leave IPv6 alone when the adapter has no usable IPv6 route. Automatic can still clear manual IPv6 settings.
 
 PowerDesk checks each change separately. If one fails, earlier changes may still be active. Press `F5` to see what took effect before trying again. **Flush DNS** clears the resolver cache.
 

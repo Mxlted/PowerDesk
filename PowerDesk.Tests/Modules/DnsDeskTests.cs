@@ -259,18 +259,141 @@ public sealed class DnsDeskTests
     }
 
     [Fact]
-    public void Ipv6StatusLabel_ExplainsWhyIpv6IsSkipped()
+    public void CurrentDns_HidesUnusedIpv6ButShowsAManualOverrideWithoutARoute()
     {
-        Assert.Equal("Usable", new DnsAdapter { HasIpv6 = true, HasUsableIpv6 = true, Status = OperationalStatus.Up }.Ipv6StatusLabel);
-        Assert.Equal("No route", new DnsAdapter { HasIpv6 = true, HasUsableIpv6 = false, Status = OperationalStatus.Up }.Ipv6StatusLabel);
-        Assert.Equal("Adapter down", new DnsAdapter { HasIpv6 = true, HasUsableIpv6 = false, Status = OperationalStatus.Down }.Ipv6StatusLabel);
-        Assert.Equal("Unavailable", new DnsAdapter { HasIpv6 = false, Status = OperationalStatus.Up }.Ipv6StatusLabel);
+        var adapter = Adapter(usableIpv6: false);
+        Assert.Contains("2001:db8::53 (manual)", adapter.CurrentIpv6);
+        var automatic = adapter with { Ipv6 = new("-", "") };
+        Assert.Null(automatic.CurrentIpv6);
+        var ipv6Only = automatic with { HasIpv4 = false };
+        Assert.Null(ipv6Only.CurrentIpv4);
+        Assert.Contains("no servers yet", ipv6Only.CurrentIpv6);
+    }
+
+    [Fact]
+    public async Task Picker_ShowsConnectedAdaptersIncludingVpnsAndPrefersAGateway()
+    {
+        var wifi = Adapter(name: "Wi-Fi") with { InterfaceType = NetworkInterfaceType.Wireless80211, HasGateway = true };
+        var vpn = Adapter(name: "Company VPN") with { Id = "vpn", InterfaceType = NetworkInterfaceType.Ppp };
+        var tunnel = Adapter(ipv4: false, name: "Office") with { Id = "office", InterfaceType = NetworkInterfaceType.Tunnel };
+        var cable = Adapter(name: "Ethernet") with { Id = "cable", Status = OperationalStatus.Down, HasGateway = true };
+        var loopback = Adapter() with { Id = "loop", InterfaceType = NetworkInterfaceType.Loopback };
+        var filter = Adapter(ipv4: false, ipv6: false, usableIpv6: false) with { Id = "filter" };
+        var f = new Fixture { Live = [filter, cable, loopback, tunnel, vpn, wifi] };
+
+        var vm = await f.OpenAsync();
+        Assert.Equal([wifi, vpn, tunnel], vm.Adapters);
+        Assert.Same(wifi, vm.SelectedAdapter);
+        Assert.True(vm.CanShowAllAdapters);
+        vm.SelectedAdapter = vpn;
+        vm.ShowAllAdapters = true;
+        Assert.Equal([wifi, vpn, tunnel, cable], vm.Adapters);
+        Assert.Same(vpn, vm.SelectedAdapter);
+        Assert.Equal(1, f.Reads);
+        Assert.Empty(f.Calls);
+    }
+
+    [Fact]
+    public async Task Picker_DisconnectionOrFilteringNeverMovesADraftToAnotherAdapter()
+    {
+        var vpn = Adapter(name: "VPN");
+        var other = Adapter() with { Id = "other" };
+        var f = new Fixture { Live = [vpn, other] };
+        var vm = await f.OpenAsync();
+        vm.SelectedAdapter = vpn;
+        vm.SelectedProfile = vm.Profiles.Single(p => p.IsCustom);
+        vm.CustomIpv4Primary = "192.0.2.9";
+        var disconnected = vpn with { Status = OperationalStatus.Down, HasUsableIpv6 = false };
+        f.Live = [disconnected, other];
+        await vm.RefreshAsync();
+        Assert.Same(other, Assert.Single(vm.Adapters));
+        Assert.Null(vm.SelectedAdapter);
+        Assert.False(vm.ApplyProfileCommand.CanExecute(null));
+        vm.ShowAllAdapters = true;
+        Assert.Same(disconnected, vm.SelectedAdapter);
+        vm.ShowAllAdapters = false;
+        Assert.Null(vm.SelectedAdapter);
+        Assert.False(vm.ApplyProfileCommand.CanExecute(null));
+        f.Live = [vpn, other];
+        await vm.RefreshAsync();
+        Assert.Same(vpn, vm.SelectedAdapter);
+        Assert.Equal("192.0.2.9", vm.CustomIpv4Primary);
+    }
+
+    [Fact]
+    public async Task Picker_RevealsDisconnectedAdaptersWithoutRescanning()
+    {
+        var f = new Fixture { Current = Adapter() with { Status = OperationalStatus.Down, HasUsableIpv6 = false } };
+        var vm = await f.OpenAsync();
+        Assert.Empty(vm.Adapters);
+        Assert.Contains("Show all adapters", vm.EmptyMessage);
+        Assert.False(vm.ApplyProfileCommand.CanExecute(null));
+        vm.ShowAllAdapters = true;
+        Assert.Same(f.Current, vm.SelectedAdapter);
+        Assert.Equal(1, f.Reads);
+        vm.ShowAllAdapters = false;
+        f.Live = [];
+        await vm.RefreshAsync();
+        Assert.False(vm.CanShowAllAdapters);
+        Assert.Contains("No network adapters", vm.EmptyMessage);
+    }
+
+    [Fact]
+    public async Task Picker_HiddenAdaptersStillCountWhenCheckingTheTargetName()
+    {
+        var current = Adapter();
+        var duplicate = current with { Id = "other", Status = OperationalStatus.Down };
+        var f = new Fixture { Live = [current, duplicate] };
+        var vm = await f.OpenAsync();
+        Assert.Same(current, Assert.Single(vm.Adapters));
+        await vm.ApplyProfileCommand.ExecuteAsync(null);
+        Assert.Empty(f.Calls);
+        Assert.Contains("identity", vm.Warning);
+    }
+
+    [Fact]
+    public async Task Preview_OnlyShowsTheFinalServersThatWillChange()
+    {
+        var f = new Fixture { Current = Adapter(usableIpv6: false) };
+        var vm = await f.OpenAsync();
+        Assert.Equal("IPv4   1.1.1.1, 1.0.0.1", vm.ProposedDns);
+        f.Current = f.Current with { Ipv4 = new("192.0.2.53", "") };
+        await vm.RefreshAsync();
+        vm.SelectedProfile = vm.Profiles.Single(p => p.UseDhcp);
+        Assert.Contains("IPv6", vm.ProposedDns);
+        Assert.DoesNotContain("IPv4", vm.ProposedDns);
+        f.Current = f.Current with { Ipv6 = new("-", "") };
+        await vm.RefreshAsync();
+        Assert.Null(vm.ProposedDns);
+        Assert.False(vm.ApplyProfileCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Custom_IgnoresHiddenFieldsAndRestoresThemOnReturn()
+    {
+        var dual = Adapter();
+        var ipv4 = Adapter(usableIpv6: false, name: "Wi-Fi") with { Id = "other" };
+        var f = new Fixture { Live = [dual, ipv4], Confirmed = false };
+        var vm = await f.OpenAsync();
+        vm.SelectedProfile = vm.Profiles.Single(p => p.IsCustom);
+        vm.CustomIpv4Primary = "192.0.2.2";
+        vm.CustomIpv6Primary = "incomplete";
+        Assert.False(vm.ApplyProfileCommand.CanExecute(null));
+        vm.SelectedAdapter = ipv4;
+        Assert.True(vm.ApplyProfileCommand.CanExecute(null));
+        await vm.ApplyProfileCommand.ExecuteAsync(null);
+        var prompt = Assert.Single(f.Prompts);
+        Assert.DoesNotContain("incomplete", prompt);
+        Assert.Contains("no usable IPv6 route", prompt);
+        vm.SelectedAdapter = dual;
+        Assert.Equal("incomplete", vm.CustomIpv6Primary);
+        Assert.False(vm.ApplyProfileCommand.CanExecute(null));
     }
 
     [Fact]
     public async Task ViewModel_PreviewsNormalizedCustomAddressesAndSwitchesBackToPresets()
     {
-        var f = new Fixture { Current = Adapter() };
+        var f = new Fixture { Current = Adapter(), Confirmed = false };
         var vm = await f.OpenAsync();
         Assert.False(vm.IsCustomProfile);
 
@@ -280,11 +403,13 @@ public sealed class DnsDeskTests
         Assert.True(vm.IsCustomProfile);
 
         Assert.Null(vm.PreviewNotice);
-        Assert.EndsWith("After · 9.9.9.9 (manual)", vm.Ipv4Preview);
-        Assert.EndsWith("After · 2620:fe::fe (manual)", vm.Ipv6Preview);
+        await vm.ApplyProfileCommand.ExecuteAsync(null);
+        var prompt = Assert.Single(f.Prompts);
+        Assert.Contains("After · 9.9.9.9 (manual)", prompt);
+        Assert.Contains("After · 2620:fe::fe (manual)", prompt);
 
         vm.SelectedProfile = vm.Profiles.First(p => p.Name == "Google");
-        Assert.EndsWith("After · 8.8.8.8, 8.8.4.4 (manual)", vm.Ipv4Preview);
+        Assert.Contains("8.8.8.8, 8.8.4.4", vm.ProposedDns);
     }
 
     [Fact]
@@ -381,18 +506,18 @@ public sealed class DnsDeskTests
     {
         var f = new Fixture { Current = Adapter(usableIpv6: false, name: "Wi-Fi Büro"), Confirmed = false };
         var vm = await f.OpenAsync();
-        Assert.Contains("192.0.2.53", vm.Ipv4Preview);
-        Assert.Contains("1.1.1.1, 1.0.0.1", vm.Ipv4Preview);
-        Assert.Contains("2001:db8::53", vm.Ipv6Preview);
-        Assert.Contains("no usable IPv6 route", vm.Ipv6Preview);
-        Assert.DoesNotContain(Cloudflare.Ipv6Primary, vm.Ipv6Preview);
+        Assert.Contains("192.0.2.53", vm.SelectedAdapter?.CurrentIpv4);
+        Assert.Contains("2001:db8::53", vm.SelectedAdapter?.CurrentIpv6);
+        Assert.Contains("1.1.1.1, 1.0.0.1", vm.ProposedDns);
+        Assert.DoesNotContain("IPv6", vm.ProposedDns);
 
         await vm.ApplyProfileCommand.ExecuteAsync(null);
         var message = Assert.Single(f.Prompts);
         Assert.Contains("Wi-Fi Büro", message);
         Assert.Contains("Cloudflare", message);
-        Assert.Contains(vm.Ipv4Preview!, message);
-        Assert.Contains(vm.Ipv6Preview!, message);
+        Assert.Contains("IPv4 now · 192.0.2.53 (manual)\nAfter · 1.1.1.1, 1.0.0.1 (manual)", message);
+        Assert.Contains("IPv6 now · 2001:db8::53 (manual)\nIPv6 skipped because the adapter has no usable IPv6 route", message);
+        Assert.DoesNotContain(Cloudflare.Ipv6Primary, message);
         Assert.Empty(f.Calls);
         Assert.Equal(1, f.Reads);
         Assert.Empty(f.Recent.Items);
@@ -404,7 +529,7 @@ public sealed class DnsDeskTests
     {
         var f = new Fixture();
         var vm = await f.OpenAsync(admin: false);
-        Assert.Contains("1.1.1.1", vm.Ipv4Preview);
+        Assert.Contains("1.1.1.1", vm.ProposedDns);
         Assert.False(vm.ApplyProfileCommand.CanExecute(null));
         await vm.ApplyProfileCommand.ExecuteAsync(null);
         Assert.Empty(f.Prompts);
@@ -433,10 +558,11 @@ public sealed class DnsDeskTests
 
         vm.CustomIpv4Primary = vm.CustomIpv4Secondary = vm.CustomIpv6Secondary = "";
         Assert.True(vm.ApplyProfileCommand.CanExecute(null));
-        Assert.Contains("IPv4 skipped", vm.Ipv4Preview);
-        Assert.Contains("2001:db8::10", vm.Ipv6Preview);
         f.OnCommand = _ => f.Current = f.Current with { Ipv6 = Manual("2001:db8::10") };
         await vm.ApplyProfileCommand.ExecuteAsync(null);
+        var prompt = Assert.Single(f.Prompts);
+        Assert.Contains("IPv4 skipped", prompt);
+        Assert.Contains("2001:db8::10", prompt);
         Assert.Contains("address=2001:db8::10", Assert.Single(f.Calls));
         Assert.Single(f.Recent.Items);
         Assert.False(vm.ApplyProfileCommand.CanExecute(null));
@@ -478,16 +604,16 @@ public sealed class DnsDeskTests
         var f = new Fixture { Current = Adapter(usableIpv6: false) };
         var vm = await f.OpenAsync();
         vm.SelectedProfile = vm.Profiles.Single(p => p.UseDhcp);
-        Assert.Contains("Automatic (DHCP)", vm.Ipv4Preview);
-        Assert.Contains("Automatic (DHCP)", vm.Ipv6Preview);
+        Assert.Contains("IPv4 and IPv6", vm.ProposedDns);
         f.OnCommand = count => f.Current = count == 1
             ? f.Current with { Ipv4 = new("192.0.2.53", "") }
             : f.Current with { Ipv6 = new("-", "") };
         await vm.ApplyProfileCommand.ExecuteAsync(null);
         Assert.Equal(2, f.Calls.Count);
         Assert.All(f.Calls, c => Assert.Contains("source=dhcp", c));
-        Assert.Contains("192.0.2.53 (automatic)", vm.Ipv4Preview);
-        Assert.Contains("no servers yet", vm.Ipv6Preview);
+        Assert.Contains("192.0.2.53 (automatic)", vm.SelectedAdapter?.CurrentIpv4);
+        Assert.Null(vm.SelectedAdapter?.CurrentIpv6);
+        Assert.Equal(new DnsServers("-", ""), vm.SelectedAdapter?.Ipv6);
         Assert.Equal(StatusKind.Success, f.Status.Kind);
         Assert.Single(f.Recent.Items);
     }
@@ -560,10 +686,10 @@ public sealed class DnsDeskTests
         Assert.Single(f.Prompts);
         Assert.Empty(f.Calls);
         Assert.Equal(2, f.Reads);
-        Assert.Equal(f.Live, vm.Adapters);
+        Assert.Equal(f.Live.Where(a => a.IsUp), vm.Adapters);
         Assert.Contains("No commands were run", vm.Warning);
         Assert.Empty(f.Recent.Items);
-        if (change is "replaced" or "missing")
+        if (change is "replaced" or "missing" or "down")
         {
             Assert.Null(vm.SelectedAdapter);
             Assert.False(vm.ApplyProfileCommand.CanExecute(null));
@@ -578,7 +704,8 @@ public sealed class DnsDeskTests
         f.DuringPrompt = () => vm.SelectedProfile = vm.Profiles.First(p => p.UseDhcp);
         await vm.ApplyProfileCommand.ExecuteAsync(null);
         Assert.Contains("Cloudflare", Assert.Single(f.Prompts));
-        Assert.Contains("Automatic", vm.Ipv4Preview);
+        Assert.True(vm.SelectedProfile?.UseDhcp);
+        Assert.Contains("network's DNS servers for IPv4", vm.ProposedDns);
         Assert.Empty(f.Calls);
         Assert.Empty(f.Recent.Items);
         Assert.Equal(StatusKind.Warning, f.Status.Kind);
@@ -612,7 +739,7 @@ public sealed class DnsDeskTests
         };
         await vm.ApplyProfileCommand.ExecuteAsync(null);
         Assert.Equal(3, f.Calls.Count);
-        Assert.Contains("192.0.2.99", vm.Ipv4Preview);
+        Assert.Contains("192.0.2.99", vm.SelectedAdapter?.CurrentIpv4);
         Assert.Contains("IPv4", vm.Warning);
         Assert.Empty(f.Recent.Items);
     }
@@ -638,7 +765,7 @@ public sealed class DnsDeskTests
         Assert.Equal(StatusKind.Error, f.Status.Kind);
         Assert.Contains("IPv4 secondary", vm.Warning);
         Assert.Contains(error, vm.Warning);
-        Assert.Equal("1.1.1.1", vm.SelectedAdapter?.Ipv4DnsServers);
+        Assert.Equal("1.1.1.1", vm.SelectedAdapter?.Ipv4.Active);
         Assert.Empty(f.Recent.Items);
         Assert.False(vm.IsBusy);
 
@@ -668,7 +795,7 @@ public sealed class DnsDeskTests
         Assert.Single(f.Calls);
         Assert.Equal(3, f.Reads);
         Assert.Contains("timed out", vm.Warning);
-        Assert.Equal("1.1.1.1", vm.SelectedAdapter?.Ipv4DnsServers);
+        Assert.Equal("1.1.1.1", vm.SelectedAdapter?.Ipv4.Active);
         Assert.Empty(f.Recent.Items);
         Assert.False(vm.IsBusy);
     }
@@ -682,7 +809,7 @@ public sealed class DnsDeskTests
         f.OnCommand = _ => f.Current = f.Current with { Ipv4 = new("192.0.2.53", "") };
         await vm.ApplyProfileCommand.ExecuteAsync(null);
         Assert.Contains("Timed out", vm.Warning);
-        Assert.Contains("(automatic)", vm.Ipv4Preview);
+        Assert.Contains("(automatic)", vm.SelectedAdapter?.CurrentIpv4);
         Assert.Empty(f.Recent.Items);
         Assert.False(vm.ApplyProfileCommand.CanExecute(null));
     }
@@ -702,9 +829,9 @@ public sealed class DnsDeskTests
         Assert.Equal(before ? 0 : 1, f.Calls.Count);
         Assert.Contains("Could not read DNS", vm.Warning);
         if (processFailed) Assert.Contains("Write denied", vm.Warning);
-        Assert.Null(vm.LastRefresh);
+        Assert.False(vm.HasScan);
         Assert.Null(vm.SelectedAdapter);
-        Assert.Null(vm.Ipv4Preview);
+        Assert.Null(vm.ProposedDns);
         Assert.False(vm.ApplyProfileCommand.CanExecute(null));
         Assert.Empty(f.Recent.Items);
 
@@ -713,7 +840,7 @@ public sealed class DnsDeskTests
         f.FailRead = false;
         await vm.RefreshAsync();
         Assert.True(vm.ApplyProfileCommand.CanExecute(null));
-        Assert.NotNull(vm.LastRefresh);
+        Assert.True(vm.HasScan);
         Assert.Null(vm.Warning);
     }
 

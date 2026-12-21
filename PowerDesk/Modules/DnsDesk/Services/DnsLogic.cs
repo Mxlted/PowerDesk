@@ -247,10 +247,11 @@ internal static class DnsLogic
             if (!supported) return $"{label} unavailable on this adapter.";
             var before = $"{label} now · {current.Description}\n";
             if (errors.Count > 0) return before + "Check the profile addresses.";
-            if (!profile.UseDhcp && (primary.Length == 0 || (family == AddressFamily.InterNetworkV6 && !adapter.HasUsableIpv6)))
+            var noIpv6Route = family == AddressFamily.InterNetworkV6 && !adapter.HasUsableIpv6;
+            if (!profile.UseDhcp && (primary.Length == 0 || noIpv6Route))
             {
-                var note = primary.Length == 0 ? $"{label} skipped because the profile has no {label} DNS servers"
-                    : "IPv6 skipped because the adapter has no usable IPv6 route";
+                var note = noIpv6Route ? "IPv6 skipped because the adapter has no usable IPv6 route"
+                    : $"{label} skipped because the profile has no {label} DNS servers";
                 plan.Notes.Add(note);
                 return before + note;
             }
@@ -279,7 +280,7 @@ internal static class DnsLogic
         }
     }
 
-    // The command uses the alias, while the grid tracks the adapter by id. Both
+    // The command uses the alias, while the picker tracks the adapter by id. Both
     // must still identify one and the same adapter for every step of the plan.
     public static string? VerifySnapshot(DnsApplyPlan plan, IReadOnlyList<DnsAdapter> adapters, int completed)
     {
@@ -324,7 +325,26 @@ internal static class DnsLogic
         return $"Verified '{plan.Profile.Name}' DNS on '{plan.Adapter.Name}' ({stacks}).{notes}";
     }
 
-    /// <summary>Pick the first row initially. Never substitute another adapter for a lost selection.</summary>
+    public static string? DescribeChange(DnsApplyPlan? plan)
+    {
+        if (plan is null || plan.Error is not null || plan.Profile.IsCustom) return null;
+
+        // A secondary server is added separately. Only show the final list for each changed family.
+        var changes = plan.Steps.GroupBy(s => s.Family);
+        if (plan.Profile.UseDhcp)
+            return $"Use the network's DNS servers for {string.Join(" and ", changes.Select(g => FamilyLabel(g.Key)))}.";
+        return string.Join("\n", changes.Select(g => $"{FamilyLabel(g.Key)}   {g.Last().ExpectedManual}"));
+    }
+
+    public static IReadOnlyList<DnsAdapter> ConfigurableAdapters(IEnumerable<DnsAdapter> adapters) =>
+        adapters
+            .Where(a => a.InterfaceType != NetworkInterfaceType.Loopback && (a.HasIpv4 || a.HasIpv6))
+            .OrderByDescending(a => a.IsUp)
+            .ThenByDescending(a => a.HasGateway)
+            .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>Pick the first connection initially. Never substitute another adapter for a lost selection.</summary>
     public static DnsAdapter? SelectAfterRefresh(IReadOnlyList<DnsAdapter> adapters, string? previousId)
     {
         if (previousId is null) return adapters.FirstOrDefault();
