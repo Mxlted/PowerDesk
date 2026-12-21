@@ -35,26 +35,26 @@ public sealed class HashDeskTests
     }
 
     [Fact]
-    public void ComputeText_NonAscii_MatchesUtf8Bytes()
+    public async Task ComputeText_NonAscii_MatchesUtf8Bytes()
     {
         var bytes = new UTF8Encoding(false).GetBytes("héllo wörld");
         using var stream = new MemoryStream(bytes);
-        Assert.Equal(HashDeskLogic.ComputeStream(stream, bytes.Length, CancellationToken.None), HashDeskLogic.ComputeText("héllo wörld"));
+        Assert.Equal(await HashDeskLogic.ComputeStreamAsync(stream, bytes.Length, CancellationToken.None), HashDeskLogic.ComputeText("héllo wörld"));
     }
 
     [Fact]
-    public void ComputeStream_MultipleChunks_MatchesSinglePass()
+    public async Task ComputeStream_MultipleChunks_MatchesSinglePass()
     {
         var bytes = Encoding.ASCII.GetBytes("abc");
         using var stream = new MemoryStream(bytes);
-        var t = HashDeskLogic.ComputeStream(stream, bytes.Length, CancellationToken.None, bufferSize: 1);
+        var t = await HashDeskLogic.ComputeStreamAsync(stream, bytes.Length, CancellationToken.None, bufferSize: 1);
         Assert.Equal(AbcSha256, t.Sha256);
         Assert.Equal(AbcSha1, t.Sha1);
         Assert.Equal(AbcMd5, t.Md5);
     }
 
     [Fact]
-    public void ComputeStream_ReportsMonotonicProgressEndingAtOne()
+    public async Task ComputeStream_ReportsMonotonicProgressEndingAtOne()
     {
         var bytes = new byte[10_000];
         new Random(1).NextBytes(bytes);
@@ -63,7 +63,7 @@ public sealed class HashDeskTests
         var progress = new SyncProgress(reports.Add);
 
         // 1,000 reads of 10 bytes: each read is 0.1%, below the 0.5% throttle step.
-        HashDeskLogic.ComputeStream(stream, bytes.Length, CancellationToken.None, progress, bufferSize: 10);
+        await HashDeskLogic.ComputeStreamAsync(stream, bytes.Length, CancellationToken.None, progress, bufferSize: 10);
 
         Assert.NotEmpty(reports);
         Assert.Equal(1.0, reports[^1]);
@@ -72,22 +72,22 @@ public sealed class HashDeskTests
     }
 
     [Fact]
-    public void ComputeStream_EmptyStream_ReportsCompletion()
+    public async Task ComputeStream_EmptyStream_ReportsCompletion()
     {
         var reports = new List<double>();
         using var stream = new MemoryStream();
-        var t = HashDeskLogic.ComputeStream(stream, 0, CancellationToken.None, new SyncProgress(reports.Add));
+        var t = await HashDeskLogic.ComputeStreamAsync(stream, 0, CancellationToken.None, new SyncProgress(reports.Add));
         Assert.Equal(EmptySha256, t.Sha256);
         Assert.Equal([1.0], reports);
     }
 
     [Fact]
-    public void ComputeStream_CancelledToken_Throws()
+    public async Task ComputeStream_CancelledToken_Throws()
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         using var stream = new MemoryStream(new byte[1024]);
-        Assert.Throws<OperationCanceledException>(() => HashDeskLogic.ComputeStream(stream, 1024, cts.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => HashDeskLogic.ComputeStreamAsync(stream, 1024, cts.Token));
     }
 
     [Theory]
@@ -235,13 +235,102 @@ public sealed class HashDeskTests
         Assert.Equal(0, empty.Ignored);
     }
 
+    [Fact]
+    public void ExpandDropPaths_KeepsFilesAndContinuesWhenMoveNextFails()
+    {
+        static IEnumerable<string> Children(string folder)
+        {
+            yield return folder + @"\first.txt";
+            if (folder == "partial") throw new IOException("Disconnected");
+        }
+
+        var r = HashDeskLogic.ExpandDropPaths(["partial", "next"], _ => false, _ => true, Children);
+
+        Assert.Equal([@"partial\first.txt", @"next\first.txt"], r.Files);
+        Assert.Equal(1, r.Ignored);
+        Assert.False(r.Truncated);
+    }
+
+    [Fact]
+    public void ExpandDropPaths_PerFolderLimitCountsOverlappingInputsBeforeDeduplication()
+    {
+        var r = HashDeskLogic.ExpandDropPaths([@"A\1", "A", "A", "B"], p => p == @"A\1", _ => true,
+            dir => [dir + @"\1", dir + @"\2", dir + @"\3"], maxFolderFiles: 2);
+
+        Assert.Equal([@"A\1", @"A\2", @"B\1", @"B\2"], r.Files);
+        Assert.True(r.Truncated);
+    }
+
+    [Theory]
+    [InlineData(499, false)]
+    [InlineData(500, false)]
+    [InlineData(501, true)]
+    [InlineData(10000, true)]
+    public void ExpandDropPaths_LooksAheadOnlyOneFileIncludingSidecars(int count, bool truncated)
+    {
+        var read = 0;
+        IEnumerable<string> Folder()
+        {
+            for (var i = 0; i < count; i++)
+            {
+                read++;
+                yield return i == 0 ? "sums.md5" : $"file{i}.txt";
+            }
+        }
+        var r = HashDeskLogic.ExpandDropPaths(["folder"], _ => false, _ => true, _ => Folder());
+
+        Assert.Equal(Math.Min(501, count), read);
+        Assert.Equal(truncated, r.Truncated);
+        Assert.Equal(Math.Min(count, 500) - 1, r.Files.Count);
+        Assert.Equal("sums.md5", r.SelectedChecksum);
+    }
+
+    [Fact]
+    public void ExpandDropPaths_StopsAndDisposesTheIteratorWhenCancelled()
+    {
+        using var cts = new CancellationTokenSource();
+        var disposed = false;
+        IEnumerable<string> Folder()
+        {
+            try
+            {
+                yield return "first.bin";
+                cts.Cancel();
+                yield return "second.bin";
+                throw new InvalidOperationException("Continued after cancellation.");
+            }
+            finally { disposed = true; }
+        }
+
+        Assert.Throws<OperationCanceledException>(() =>
+            HashDeskLogic.ExpandDropPaths(["folder"], _ => false, _ => true, _ => Folder(), token: cts.Token));
+        Assert.True(disposed);
+    }
+
+    [Fact]
+    public void ExpandDropPaths_SkipsDeniedItemsAndKeepsResultsFromAnInterruptedPayload()
+    {
+        static IEnumerable<string> Drop()
+        {
+            yield return "unreadable";
+            yield return "one.txt";
+            throw new IOException();
+        }
+        var r = HashDeskLogic.ExpandDropPaths(Drop(),
+            p => p == "unreadable" ? throw new UnauthorizedAccessException() : true, _ => false, _ => []);
+        Assert.Equal(["one.txt"], r.Files);
+        Assert.Equal(2, r.Ignored);
+    }
+
     [Theory]
     [InlineData("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  setup.exe", AbcSha256, "setup.exe")]
     [InlineData("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *setup.exe\n", AbcSha256, "setup.exe")]
     [InlineData("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", AbcSha256, null)]
     [InlineData("# comment\r\n\r\n900150983cd24fb0d6963f7d28e17f72\tMy File.iso", AbcMd5, "My File.iso")]
     [InlineData("setup.exe: a9993e364706816aba3e25717850c26c9cd0d89d", AbcSha1, "setup.exe")]
+    [InlineData("Shared file.bin: a9993e364706816aba3e25717850c26c9cd0d89d", AbcSha1, "Shared file.bin")]
     [InlineData("SHA256 (setup.exe) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", AbcSha256, "setup.exe")]
+    [InlineData("SHA2-256(My File.txt)= " + AbcSha256, AbcSha256, "My File.txt")]
     [InlineData("\uFEFFsha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", AbcSha256, null)]
     public void ParseChecksumFile_CommonFormats(string content, string digest, string? fileName)
     {

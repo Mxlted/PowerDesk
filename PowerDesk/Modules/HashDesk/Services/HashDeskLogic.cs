@@ -38,7 +38,8 @@ internal static class HashDeskLogic
     /// Streams a file once through SHA256, SHA1 and MD5 simultaneously. Honors cancellation between
     /// buffers and reports throttled fractional progress when the total length is known.
     /// </summary>
-    internal static HashTriple ComputeStream(Stream stream, long? totalLength, CancellationToken cancellationToken, IProgress<double>? progress = null, int bufferSize = BufferSize)
+    internal static async Task<HashTriple> ComputeStreamAsync(Stream stream, long? totalLength,
+        CancellationToken cancellationToken, IProgress<double>? progress = null, int bufferSize = BufferSize)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (bufferSize <= 0) throw new ArgumentOutOfRangeException(nameof(bufferSize));
@@ -51,9 +52,11 @@ internal static class HashDeskLogic
         var buffer = new byte[bufferSize];
         long done = 0;
         var lastReported = -1.0;
-        int read;
-        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0) break;
             cancellationToken.ThrowIfCancellationRequested();
             sha256.AppendData(buffer, 0, read);
             sha1.AppendData(buffer, 0, read);
@@ -196,64 +199,90 @@ internal static class HashDeskLogic
     internal static bool IsChecksumFile(string? path)
         => !string.IsNullOrWhiteSpace(path) && ChecksumExtensions.Contains(Path.GetExtension(path));
 
-    internal sealed record DropExpansion(List<string> Files, List<string> ChecksumFiles, int FoldersExpanded, bool Truncated, int Ignored);
+    internal sealed record DropExpansion(List<string> Files, List<string> ChecksumFiles, int FoldersExpanded,
+        bool Truncated, int Ignored, string? ExplicitChecksum)
+    {
+        public string? SelectedChecksum => ExplicitChecksum ?? ChecksumFiles.FirstOrDefault();
+    }
 
     /// <summary>
     /// Turns a raw drop payload into hashable files. Folders contribute their top-level files (not
     /// recursive, capped at <see cref="MaxFolderFiles"/> per folder); checksum sidecars are split out
-    /// so the caller can load them as the expected digest instead of hashing them; anything that does
-    /// not exist is counted as ignored. Duplicates are removed case-insensitively, first occurrence wins.
+    /// so the caller can load them as the expected digest. An explicit checksum takes precedence
+    /// over those found inside folders. Missing paths and incomplete reads are counted as ignored.
     /// </summary>
     internal static DropExpansion ExpandDropPaths(
         IEnumerable<string>? paths,
         Func<string, bool> fileExists,
         Func<string, bool> directoryExists,
         Func<string, IEnumerable<string>> enumerateFiles,
-        int maxFolderFiles = MaxFolderFiles)
+        int maxFolderFiles = MaxFolderFiles,
+        CancellationToken token = default)
     {
         var files = new List<string>();
         var checksums = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? explicitChecksum = null;
         var folders = 0;
         var truncated = false;
         var ignored = 0;
 
-        foreach (var raw in paths ?? [])
+        token.ThrowIfCancellationRequested();
+        try
         {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            var path = raw.Trim();
-            if (fileExists(path))
+            foreach (var raw in paths ?? [])
             {
-                Add(path);
+                token.ThrowIfCancellationRequested();
+                if (!string.IsNullOrWhiteSpace(raw)) Visit(raw.Trim());
+                token.ThrowIfCancellationRequested();
             }
-            else if (directoryExists(path))
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A lazy drop payload can also stop partway through.
+            ignored++;
+        }
+
+        token.ThrowIfCancellationRequested();
+        return new DropExpansion(files, checksums, folders, truncated, ignored, explicitChecksum);
+
+        void Visit(string path)
+        {
+            try
             {
+                if (fileExists(path))
+                {
+                    if (IsChecksumFile(path)) explicitChecksum ??= path;
+                    Add(path);
+                    return;
+                }
+                token.ThrowIfCancellationRequested();
+                if (!directoryExists(path)) { ignored++; return; }
+                if (!seen.Add(Path.TrimEndingDirectorySeparator(path))) return;
+
+                token.ThrowIfCancellationRequested();
                 folders++;
                 var taken = 0;
-                IEnumerable<string> children;
-                try { children = enumerateFiles(path); }
-                catch { ignored++; continue; }
-                foreach (var child in children)
+                foreach (var child in enumerateFiles(path))
                 {
-                    if (taken >= maxFolderFiles) { truncated = true; break; }
-                    if (string.IsNullOrWhiteSpace(child)) continue;
-                    if (Add(child)) taken++;
+                    token.ThrowIfCancellationRequested();
+                    // Look ahead once. Count each entry even when the drop already included it.
+                    if (taken++ == maxFolderFiles) { truncated = true; break; }
+                    if (!string.IsNullOrWhiteSpace(child)) Add(child);
                 }
             }
-            else
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // MoveNext can fail after returning usable files. Continue with the next path.
                 ignored++;
             }
         }
 
-        return new DropExpansion(files, checksums, folders, truncated, ignored);
-
-        bool Add(string file)
+        void Add(string file)
         {
-            if (!seen.Add(file)) return false;
+            if (!seen.Add(file)) return;
             if (IsChecksumFile(file)) checksums.Add(file);
             else files.Add(file);
-            return true;
         }
     }
 
@@ -287,12 +316,10 @@ internal static class HashDeskLogic
             if (DetectAlgorithm(last) != HashAlgorithmKind.Unknown)
             {
                 var head = line[..^tokens[^1].Length].Trim().TrimEnd('=', ':').Trim();
-                if (head.StartsWith("SHA", StringComparison.OrdinalIgnoreCase) || head.StartsWith("MD5", StringComparison.OrdinalIgnoreCase))
-                {
-                    var open = head.IndexOf('(');
-                    var close = head.LastIndexOf(')');
-                    head = open >= 0 && close > open ? head[(open + 1)..close].Trim() : string.Empty;
-                }
+                var open = head.IndexOf('(');
+                var label = open < 0 ? head : head[..open].TrimEnd();
+                if (label.ToUpperInvariant() is "SHA256" or "SHA-256" or "SHA2-256" or "SHA1" or "SHA-1" or "MD5")
+                    head = open >= 0 && head.EndsWith(')') ? head[(open + 1)..^1].Trim() : string.Empty;
                 return new ChecksumEntry(last, string.IsNullOrWhiteSpace(head) ? null : head);
             }
         }

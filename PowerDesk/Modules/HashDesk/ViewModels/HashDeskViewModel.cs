@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -20,7 +19,10 @@ public sealed partial class HashDeskViewModel : ObservableObject
     private readonly ILogger _log;
     private readonly StatusService _status;
     private readonly RecentActionsService _recent;
+    private readonly HashFileService _files;
     private CancellationTokenSource? _cts;
+    private Progress<double>? _activeProgress;
+    private int _completed;
     private HashTriple _textHashes;
 
     public ObservableCollection<HashResult> Results { get; } = new();
@@ -44,7 +46,9 @@ public sealed partial class HashDeskViewModel : ObservableObject
 
     /// <summary>0..100 for the file currently being hashed.</summary>
     [ObservableProperty] private double _progress;
+    [ObservableProperty] private bool _isDiscovering;
     [ObservableProperty] private string _currentFileLabel = string.Empty;
+    [ObservableProperty] private string _fileNote = string.Empty;
     [ObservableProperty] private string _expectedHash = string.Empty;
     [ObservableProperty] private string _inputText = string.Empty;
     [ObservableProperty] private string _textSha256 = string.Empty;
@@ -56,17 +60,23 @@ public sealed partial class HashDeskViewModel : ObservableObject
     public bool ShowEmptyState => !IsBusy && Results.Count == 0;
 
     public HashDeskViewModel(ILogger log, StatusService status, RecentActionsService recent)
+        : this(log, status, recent, new HashFileService(log)) { }
+
+    internal HashDeskViewModel(ILogger log, StatusService status, RecentActionsService recent, HashFileService files)
     {
         _log = log;
         _status = status;
         _recent = recent;
+        _files = files;
     }
 
     private bool IsIdle => !IsBusy;
 
-    [RelayCommand(CanExecute = nameof(IsIdle))]
+    // IsBusy gates both entry points. A cancelled picker's worker may still be unwinding.
+    [RelayCommand(CanExecute = nameof(IsIdle), AllowConcurrentExecutions = true)]
     private async Task SelectFilesAsync()
     {
+        if (IsBusy) return;
         string[] files;
         try
         {
@@ -89,120 +99,92 @@ public sealed partial class HashDeskViewModel : ObservableObject
         await AddFilesAsync(files);
     }
 
-    /// <summary>
-    /// Hashes each file once (SHA256/SHA1/MD5 in a single pass). Safe to call from the drop handler;
-    /// never throws. Folders contribute their top-level files; checksum sidecars (.sha256, .md5, ...)
-    /// are loaded into the expected-hash box instead of being hashed. A second call while busy is
-    /// refused so the busy state cannot get out of sync.
-    /// </summary>
+    /// <summary>Both the picker and the drop handler start a batch on the UI thread.</summary>
     public async Task AddFilesAsync(IEnumerable<string>? paths)
     {
-        HashDeskLogic.DropExpansion expansion;
-        try
-        {
-            expansion = HashDeskLogic.ExpandDropPaths(
-                paths, File.Exists, Directory.Exists,
-                dir => Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly));
-        }
-        catch (Exception ex)
-        {
-            _log.Error("Hash files (enumerate)", ex);
-            expansion = new HashDeskLogic.DropExpansion([], [], 0, false, 0);
-        }
-
-        var notes = new List<string>();
-        if (expansion.ChecksumFiles.Count > 0)
-            notes.Add(LoadChecksumFile(expansion.ChecksumFiles[0], expansion.Files));
-        if (expansion.Truncated)
-            notes.Add($"Only the first {HashDeskLogic.MaxFolderFiles} files of a folder are taken.");
-        if (expansion.FoldersExpanded > 0)
-            notes.Add("Subfolders are not included.");
-        if (expansion.Ignored > 0)
-            notes.Add($"{expansion.Ignored} dropped item(s) do not exist on disk.");
-
-        var files = expansion.Files;
-        if (files.Count == 0)
-        {
-            var reason = expansion.ChecksumFiles.Count > 0
-                ? string.Join(" ", notes)
-                : expansion.FoldersExpanded > 0
-                    ? "The dropped folder(s) contain no files. " + string.Join(" ", notes)
-                    : "No files were selected.";
-            _status.Set(reason.Trim(), expansion.ChecksumFiles.Count > 0 ? StatusKind.Info : StatusKind.Warning);
-            return;
-        }
         if (IsBusy)
         {
-            _status.Set("Hashing is already in progress. Wait for it to finish or cancel it first.", StatusKind.Warning);
+            _status.Set("HashDesk is busy. Wait for it to finish or cancel first.", StatusKind.Warning);
             return;
         }
-        if (notes.Count > 0)
-            _status.Set(string.Join(" ", notes), StatusKind.Info);
 
-        using var cts = new CancellationTokenSource();
-        _cts = cts;
+        using var operation = new CancellationTokenSource();
+        var token = operation.Token;
+        _cts = operation;
+        _completed = 0;
         IsBusy = true;
-        var completed = 0;
-        var failed = 0;
-        var cancelled = false;
         try
         {
-            // Progress<T> captures the UI SynchronizationContext here, so reports land on the UI thread.
-            var progress = new Progress<double>(fraction => Progress = Math.Clamp(fraction, 0, 1) * 100);
-
-            for (var i = 0; i < files.Count; i++)
+            token.ThrowIfCancellationRequested();
+            FileNote = string.Empty;
+            CurrentFileLabel = "Finding files and reading checksums…";
+            IsDiscovering = true;
+            var drop = await _files.PrepareAsync(paths, token);
+            token.ThrowIfCancellationRequested();
+            IsDiscovering = false;
+            FileNote = drop.Note;
+            if (drop.Checksum is { } checksum)
             {
-                var file = files[i];
-                if (cts.IsCancellationRequested) { cancelled = true; break; }
+                if (checksum.FileName is not null) SelectedResult = null;
+                ExpectedHash = checksum.Digest;
+            }
+            if (drop.Files.Count == 0)
+            {
+                _status.Set(drop.Note, drop.HasWarning ? StatusKind.Warning : StatusKind.Info);
+                return;
+            }
 
-                CurrentFileLabel = $"{Path.GetFileName(file)} ({i + 1} of {files.Count})";
+            var failed = 0;
+            for (var i = 0; i < drop.Files.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var file = drop.Files[i];
+                CurrentFileLabel = $"Hashing {Path.GetFileName(file)} ({i + 1} of {drop.Files.Count})";
                 Progress = 0;
-
+                var progress = new Progress<double>();
+                progress.ProgressChanged += ReportProgress;
+                _activeProgress = progress;
                 HashResult result;
                 try
                 {
-                    result = await Task.Run(() => ComputeFile(file, cts.Token, progress), cts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    cancelled = true;
-                    break;
+                    result = await _files.ComputeFileAsync(file, token, progress);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
+                    token.ThrowIfCancellationRequested();
                     failed++;
+                    if (string.Equals(SelectedResult?.FilePath, file, StringComparison.OrdinalIgnoreCase))
+                        SelectedResult = null;
                     _log.Error($"Hash file: {file}", ex);
-                    _status.Set($"Could not read {Path.GetFileName(file)}: {ex.Message}", StatusKind.Warning);
                     continue;
                 }
 
-                UiDispatcher.Invoke(() =>
-                {
-                    RemoveExistingResult(result.FilePath);
-                    Results.Insert(0, result);
+                token.ThrowIfCancellationRequested();
+                RemoveExistingResult(result.FilePath);
+                Results.Insert(0, result);
+                if (drop.Checksum?.FileName is null || string.Equals(file, drop.Target, StringComparison.OrdinalIgnoreCase))
                     SelectedResult = result;
-                    NotifyResultsChanged();
-                });
-                completed++;
+                _completed++;
+                NotifyResultsChanged();
             }
 
-            if (cancelled)
+            token.ThrowIfCancellationRequested();
+            if (failed > 0)
+                FileNote = $"Could not read {FileCount(failed)}. See logs. {drop.Note}".TrimEnd();
+            if (_completed == 0)
             {
-                _status.Set(completed == 0
-                    ? "Hashing cancelled."
-                    : $"Hashing cancelled after {completed} file(s).", StatusKind.Warning);
+                _status.Set(FileNote, StatusKind.Error);
+                return;
             }
-            else if (completed > 0)
-            {
-                _recent.Add("HashDesk", $"Hashed {completed} file(s).");
-                _status.Set(failed == 0
-                    ? $"Hashed {completed} file(s)."
-                    : $"Hashed {completed} file(s); {failed} could not be read.", failed == 0 ? StatusKind.Success : StatusKind.Warning);
-            }
-            else
-            {
-                _status.Set("No files could be hashed. See logs.", StatusKind.Error);
-            }
+
+            var summary = $"Hashed {FileCount(_completed)}.";
+            _recent.Add("HashDesk", summary);
+            _status.Set($"{summary} {FileNote}".TrimEnd(),
+                failed > 0 || drop.HasWarning ? StatusKind.Warning : StatusKind.Success);
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            // Cancel already released the page. A retry may now own the results and status.
         }
         catch (Exception ex)
         {
@@ -211,68 +193,42 @@ public sealed partial class HashDeskViewModel : ObservableObject
         }
         finally
         {
-            _cts = null;
-            IsBusy = false;
-            Progress = 0;
-            CurrentFileLabel = string.Empty;
+            if (_cts == operation) FinishBatch();
         }
     }
 
-    /// <summary>
-    /// Loads the first digest from a checksum sidecar into <see cref="ExpectedHash"/>. When the sidecar
-    /// names a file that sits next to it and that file is not already queued, it is queued too, so
-    /// dropping "setup.exe.sha256" alone verifies setup.exe in one go. Returns a status note.
-    /// </summary>
-    private string LoadChecksumFile(string checksumPath, List<string> queue)
+    private static string FileCount(int count) => count == 1 ? "1 file" : $"{count} files";
+
+    private void ReportProgress(object? sender, double fraction)
     {
-        try
-        {
-            var info = new FileInfo(checksumPath);
-            if (info.Length > 64 * 1024) return $"{info.Name} is too large to be a checksum file; ignored.";
-            var entry = HashDeskLogic.ParseChecksumFile(File.ReadAllText(checksumPath));
-            if (entry is null) return $"No SHA256/SHA1/MD5 digest found in {info.Name}.";
-
-            ExpectedHash = entry.Digest;
-            var note = $"Expected hash loaded from {info.Name}.";
-            if (entry.FileName is null) return note;
-
-            var sibling = Path.Combine(info.DirectoryName ?? string.Empty, Path.GetFileName(entry.FileName));
-            if (File.Exists(sibling) && !queue.Contains(sibling, StringComparer.OrdinalIgnoreCase))
-            {
-                queue.Insert(0, sibling);
-                note += $" Also hashing {Path.GetFileName(sibling)} named in it.";
-            }
-            return note;
-        }
-        catch (Exception ex)
-        {
-            _log.Error($"Read checksum file: {checksumPath}", ex);
-            return $"Could not read {Path.GetFileName(checksumPath)}.";
-        }
+        // Progress<T> posts to the UI context. A queued report may belong to an earlier file.
+        if (sender == _activeProgress)
+            Progress = Math.Clamp(fraction, 0, 1) * 100;
     }
 
     [RelayCommand(CanExecute = nameof(IsBusy))]
     private void Cancel()
     {
-        try { _cts?.Cancel(); } catch (ObjectDisposedException) { }
-        _status.Set("Cancelling hash...", StatusKind.Info);
+        if (!IsBusy) return;
+        _status.Set(_completed == 0 ? "Hashing cancelled." : $"Hashing cancelled after {FileCount(_completed)}.", StatusKind.Warning);
+        CancelPending();
     }
 
-    private static HashResult ComputeFile(string path, CancellationToken cancellationToken, IProgress<double> progress)
+    internal void CancelPending()
     {
-        var info = new FileInfo(path);
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
-            HashDeskLogic.BufferSize, FileOptions.SequentialScan);
-        var hashes = HashDeskLogic.ComputeStream(stream, info.Length, cancellationToken, progress);
-        return new HashResult
-        {
-            FilePath = path,
-            SizeBytes = info.Length,
-            Sha256 = hashes.Sha256,
-            Sha1 = hashes.Sha1,
-            Md5 = hashes.Md5,
-            CompletedAt = DateTime.Now,
-        };
+        if (_cts is null) return;
+        _cts.Cancel();
+        FinishBatch();
+    }
+
+    private void FinishBatch()
+    {
+        _cts = null;
+        _activeProgress = null;
+        Progress = 0;
+        CurrentFileLabel = string.Empty;
+        IsDiscovering = false;
+        IsBusy = false;
     }
 
     [RelayCommand]
@@ -320,8 +276,10 @@ public sealed partial class HashDeskViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanClear))]
     private void ClearResults()
     {
+        if (!CanClear) return;
         Results.Clear();
         SelectedResult = null;
+        FileNote = string.Empty;
         NotifyResultsChanged();
         _status.Set("Hash results cleared.", StatusKind.Info);
     }

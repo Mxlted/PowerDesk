@@ -19,8 +19,14 @@ public sealed class HashDeskModule(ILogger log, StatusService status, RecentActi
     public string IconGeometry => "F1 M 2,7.5 H 22 V 10.5 H 2 Z M 2,13.5 H 22 V 16.5 H 2 Z M 10,2 H 13 L 9,22 H 6 Z M 17,2 H 20 L 16,22 H 13 Z";
     public bool RequiresAdminForFullControl => false;
 
-    public UserControl CreateView() => new HashDeskView(new HashDeskViewModel(log, status, recent));
+    private HashDeskViewModel? _viewModel;
+
+    public UserControl CreateView() => new HashDeskView(_viewModel ??= new(log, status, recent));
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public Task ShutdownAsync() => Task.CompletedTask;
+    public Task ShutdownAsync()
+    {
+        _viewModel?.CancelPending();
+        return Task.CompletedTask;
+    }
 }
