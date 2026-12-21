@@ -42,6 +42,8 @@ public partial class WindowSizerView : UserControl, INotifyPropertyChanged
 
     private void HotkeyRecorder_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Tab && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift) return;
+        if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None) return;
         e.Handled = true;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 

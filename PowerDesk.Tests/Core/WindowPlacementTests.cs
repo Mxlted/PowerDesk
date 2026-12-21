@@ -25,6 +25,19 @@ public sealed class WindowPlacementTests
     public void EntirelyOffScreenAbove_IsNotUsable() => Assert.False(Usable(100, -2000, 1600, 900));
 
     [Fact]
+    public void VisibleBodyWithUnreachableTitleBar_IsNotUsable() => Assert.False(Usable(100, -500, 1600, 900));
+
+    [Fact]
+    public void FrameSlightlyAboveScreenWithTitleBarVisible_IsUsable() => Assert.True(Usable(100, -8, 1600, 900));
+
+    [Fact]
+    public void InfiniteDimensions_AreNotUsable()
+    {
+        Assert.False(Usable(0, 0, double.PositiveInfinity, 900));
+        Assert.False(Usable(0, 0, 1600, double.PositiveInfinity));
+    }
+
+    [Fact]
     public void MostlyOffScreenButTitleBarVisible_IsUsable() => Assert.True(Usable(3840 - 1920 - 200, 990, 1600, 900));
 
     [Fact]

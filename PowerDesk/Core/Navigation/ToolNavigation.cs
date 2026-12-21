@@ -13,6 +13,7 @@ internal sealed class ToolNavigation
     public IReadOnlyList<ToolItem> Results => _results;
     public IReadOnlyList<ToolItem> Tools => _tools;
     public ToolItem? Highlighted => _highlight >= 0 ? _results[_highlight] : null;
+    public int HighlightedIndex => _highlight;
 
     public ToolNavigation(IEnumerable<IPowerDeskModule> modules)
     {

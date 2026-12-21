@@ -86,7 +86,7 @@
             <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
                 <Grid>
                     <DataGrid ItemsSource="{Binding Adapters}" SelectedItem="{Binding SelectedAdapter}" IsReadOnly="True"
-                              SelectionMode="Single" IsSynchronizedWithCurrentItem="False" AutomationProperties.Name="Network adapters">
+                              SelectionMode="Single" IsSynchronizedWithCurrentItem="False" MinColumnWidth="92" AutomationProperties.Name="Network adapters">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Adapter" Binding="{Binding Name}" Width="*" MinWidth="140"
                                                 ElementStyle="{StaticResource CellText}"/>
@@ -94,9 +94,9 @@
                                                 ElementStyle="{StaticResource CellText}"/>
                             <DataGridTextColumn Header="Type" Binding="{Binding TypeLabel}" Width="120"
                                                 ElementStyle="{StaticResource CellText}"/>
-                            <DataGridTextColumn Header="IPv4 DNS" Binding="{Binding Ipv4DnsServers}" Width="180"
+                            <DataGridTextColumn Header="IPv4 DNS" Binding="{Binding Ipv4DnsServers}" Width="180" MinWidth="148"
                                                 ElementStyle="{StaticResource MonoCellText}"/>
-                            <DataGridTextColumn Header="IPv6 DNS" Binding="{Binding Ipv6DnsServers}" Width="220"
+                            <DataGridTextColumn Header="IPv6 DNS" Binding="{Binding Ipv6DnsServers}" Width="220" MinWidth="148"
                                                 ElementStyle="{StaticResource MonoCellText}"/>
                             <DataGridTextColumn Header="IPv6" Binding="{Binding Ipv6StatusLabel}" Width="100"
                                                 ElementStyle="{StaticResource CellText}"/>

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -114,7 +116,11 @@ public partial class MainWindow : Window
     private void RefreshStatus()
     {
         var app = App.Instance;
-        StatusText.Text = app.Status.Message;
+        if (StatusText.Text != app.Status.Message)
+        {
+            StatusText.Text = app.Status.Message;
+            Announce(StatusText);
+        }
         var key = app.Status.Kind switch
         {
             StatusKind.Success => "SuccessBrush",
@@ -189,6 +195,39 @@ public partial class MainWindow : Window
         ModuleNavList.ItemsSource = _navigation.Results;
         NoToolsFound.Visibility = _navigation.Results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearSearch.Visibility = SearchBox.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DescribeSearchResults();
+    }
+
+    private void DescribeSearchResults()
+    {
+        var count = _navigation.Results.Count;
+        var description = _navigation.Highlighted is { } match
+            ? $"{match.Module.DisplayName}, {_navigation.HighlightedIndex + 1} of {count}"
+            : count == 0 ? NoToolsFound.Text : $"{count} tools";
+        AutomationProperties.SetItemStatus(SearchBox, description);
+        Announce(SearchBox);
+    }
+
+    private static void Announce(FrameworkElement element)
+    {
+        if (element.IsLoaded && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            UIElementAutomationPeer.CreatePeerForElement(element)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        // After opening a search result the keyboard still belongs to the sidebar.
+        // Leave keys inside the tool to its normal bindings, including the hotkey recorder.
+        if (e.Handled || e.Key != Key.F5 || ContentHost.IsKeyboardFocusWithin ||
+            ContentHost.Content is not UserControl page) return;
+
+        var refresh = page.InputBindings.OfType<KeyBinding>().FirstOrDefault(b => b.Gesture.Matches(page, e));
+        if (refresh?.Command?.CanExecute(refresh.CommandParameter) == true)
+        {
+            e.Handled = true;
+            refresh.Command.Execute(refresh.CommandParameter);
+        }
     }
 
     private void ClearSearch_Click(object sender, RoutedEventArgs e)
@@ -207,6 +246,7 @@ public partial class MainWindow : Window
             case Key.Up:
             case Key.Down:
                 _navigation.MoveHighlight(e.Key == Key.Down ? 1 : -1);
+                DescribeSearchResults();
                 if (_navigation.Highlighted is { } item &&
                     ModuleNavList.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement container)
                     container.BringIntoView();
@@ -229,6 +269,9 @@ public partial class MainWindow : Window
 
     private void RestorePlacement()
     {
+        var workArea = SystemParameters.WorkArea;
+        Width = Math.Min(Width, Math.Max(MinWidth, workArea.Width));
+        Height = Math.Min(Height, Math.Max(MinHeight, workArea.Height));
         var p = App.Instance.Settings.Window;
         if (p is null) return;
         if (!p.IsUsable(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,

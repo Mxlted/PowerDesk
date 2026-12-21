@@ -14,16 +14,16 @@
     <Color x:Key="TextSecondaryColor">#5C616B</Color>
     <Color x:Key="TextDisabledColor">#A4A8B0</Color>
 
-    <Color x:Key="AccentColor">#2566D8</Color>
+    <Color x:Key="AccentColor">#1F59BE</Color>
     <Color x:Key="AccentHoverColor">#1E55B8</Color>
     <Color x:Key="AccentPressedColor">#194B9F</Color>
     <Color x:Key="AccentSoftColor">#DCE7FB</Color>
     <Color x:Key="OnAccentColor">#FFFFFF</Color>
 
-    <Color x:Key="SuccessColor">#1F8F5A</Color>
-    <Color x:Key="WarningColor">#B57D0F</Color>
-    <Color x:Key="DangerColor">#C8332B</Color>
-    <Color x:Key="InfoColor">#2566D8</Color>
+    <Color x:Key="SuccessColor">#126D42</Color>
+    <Color x:Key="WarningColor">#855A08</Color>
+    <Color x:Key="DangerColor">#B52F29</Color>
+    <Color x:Key="InfoColor">#1F59BE</Color>
 
     <SolidColorBrush x:Key="SurfaceBaseBrush" Color="{StaticResource SurfaceBaseColor}"/>
     <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}"/>

@@ -130,13 +130,16 @@ public sealed class ServicesTests
         Assert.DoesNotContain(nav.Results, r => r.IsSelected);
         nav.MoveHighlight(-1);
         Assert.Equal("DeskC", nav.Highlighted?.Module.Id);
+        Assert.Equal(1, nav.HighlightedIndex);
         nav.MoveHighlight(1);
         Assert.Equal("DeskB", nav.Highlighted?.Module.Id);
+        Assert.Equal(0, nav.HighlightedIndex);
         Assert.Single(nav.Results, r => r.IsHighlighted);
         nav.Search("no match");
         nav.MoveHighlight(1);
         Assert.Empty(nav.Results);
         Assert.Null(nav.Highlighted);
+        Assert.Equal(-1, nav.HighlightedIndex);
         nav.Search("");
         Assert.Equal("A", Assert.Single(nav.Results, r => r.IsSelected).Module.Id);
         Assert.DoesNotContain(nav.Results, r => r.IsHighlighted);

@@ -119,7 +119,7 @@
                                 ToolTip="Delete the selected profile (does not touch the hosts file)"/>
                     </StackPanel>
                     <Grid>
-                        <ListBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
+                        <ListBox AutomationProperties.Name="Hosts profiles" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
                                  Visibility="{Binding HasProfiles, Converter={StaticResource BoolToVis}}">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>

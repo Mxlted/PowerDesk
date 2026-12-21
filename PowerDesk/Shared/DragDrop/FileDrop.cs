@@ -52,7 +52,7 @@ public static class FileDrop
     public static void OnDragOver(DragEventArgs e)
     {
         if (!HasFiles(e)) return;
-        e.Effects = DragDropEffects.Copy;
+        e.Effects = e.AllowedEffects & DragDropEffects.Copy;
         e.Handled = true;
     }
 
@@ -65,10 +65,17 @@ public static class FileDrop
     {
         if (!HasFiles(e)) return false;
         e.Handled = true;
+        // These tools read the source in place. Never signal a move back to Explorer.
+        e.Effects = DragDropEffects.None;
+        if ((e.AllowedEffects & DragDropEffects.Copy) == 0) return true;
         try
         {
             var paths = GetPaths(e);
-            if (paths.Count > 0) accept(paths);
+            if (paths.Count > 0)
+            {
+                accept(paths);
+                e.Effects = DragDropEffects.Copy;
+            }
         }
         catch (Exception ex)
         {

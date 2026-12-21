@@ -97,7 +97,7 @@
 
                     <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
                         <Grid>
-                            <DataGrid ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedResult}" IsReadOnly="True"
+                            <DataGrid AutomationProperties.Name="File checksums" ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedResult}" IsReadOnly="True"
                                       Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="File" Binding="{Binding FileName}" Width="*">
@@ -194,7 +194,7 @@
                             <TextBox Grid.Row="0" Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
                                      AutomationProperties.Name="Text to hash"
                                      AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" MinHeight="200"
+                                     VerticalScrollBarVisibility="Auto" MinHeight="80"
                                      ToolTip="Text is hashed exactly as typed, encoded as UTF-8 without a BOM. Ctrl+Enter computes.">
                                 <TextBox.InputBindings>
                                     <KeyBinding Key="Return" Modifiers="Control" Command="{Binding ComputeTextHashCommand}"/>
@@ -203,46 +203,48 @@
                             <DockPanel Grid.Row="1" Margin="0,12,0,0">
                                 <Button DockPanel.Dock="Right" Content="Compute text hashes" Style="{StaticResource PrimaryButton}"
                                         Command="{Binding ComputeTextHashCommand}" ToolTip="Ctrl+Enter"/>
-                                <TextBlock Text="UTF-8 without BOM. Line endings are hashed as typed." Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
+                                <TextBlock TextWrapping="Wrap" Margin="0,0,8,0" Text="UTF-8 without BOM. Line endings are hashed as typed." Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
                             </DockPanel>
                         </Grid>
                     </Border>
                     <Border Grid.Column="1" Margin="16,0,0,0" Style="{StaticResource Card}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Border Style="{StaticResource Pill}" Visibility="{Binding TextMatch.IsMatch, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding TextMatch.Label}" Foreground="{DynamicResource SuccessBrush}" FontSize="11"/>
-                                </Border>
-                                <Border Style="{StaticResource Pill}" Visibility="{Binding TextMatch.IsMismatch, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding TextMatch.Label}" Foreground="{DynamicResource DangerBrush}" FontSize="11"/>
-                                </Border>
-                                <Border Style="{StaticResource Pill}" Visibility="{Binding TextMatch.IsInvalid, Converter={StaticResource BoolToVis}}"
-                                        ToolTip="{Binding TextMatch.Label}">
-                                    <TextBlock Text="Not a valid digest" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
-                                </Border>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Border Style="{StaticResource Pill}" Visibility="{Binding TextMatch.IsMatch, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding TextMatch.Label}" Foreground="{DynamicResource SuccessBrush}" FontSize="11"/>
+                                    </Border>
+                                    <Border Style="{StaticResource Pill}" Visibility="{Binding TextMatch.IsMismatch, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding TextMatch.Label}" Foreground="{DynamicResource DangerBrush}" FontSize="11"/>
+                                    </Border>
+                                    <Border Style="{StaticResource Pill}" Visibility="{Binding TextMatch.IsInvalid, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{Binding TextMatch.Label}">
+                                        <TextBlock Text="Not a valid digest" Foreground="{DynamicResource WarningBrush}" FontSize="11"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy SHA256" AutomationProperties.Name="Copy text SHA256"
+                                            Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextSha256}"/>
+                                    <TextBlock Text="SHA256" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBox Text="{Binding TextSha256, Mode=OneWay}" AutomationProperties.Name="Text SHA256" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
+
+                                <DockPanel Margin="0,10,0,0">
+                                    <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy SHA1" AutomationProperties.Name="Copy text SHA1"
+                                            Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextSha1}"/>
+                                    <TextBlock Text="SHA1" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBox Text="{Binding TextSha1, Mode=OneWay}" AutomationProperties.Name="Text SHA1" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
+
+                                <DockPanel Margin="0,10,0,0">
+                                    <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy MD5" AutomationProperties.Name="Copy text MD5"
+                                            Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextMd5}"/>
+                                    <TextBlock Text="MD5" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBox Text="{Binding TextMd5, Mode=OneWay}" AutomationProperties.Name="Text MD5" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             </StackPanel>
-
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy SHA256" AutomationProperties.Name="Copy text SHA256"
-                                        Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextSha256}"/>
-                                <TextBlock Text="SHA256" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBox Text="{Binding TextSha256, Mode=OneWay}" AutomationProperties.Name="Text SHA256" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
-
-                            <DockPanel Margin="0,10,0,0">
-                                <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy SHA1" AutomationProperties.Name="Copy text SHA1"
-                                        Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextSha1}"/>
-                                <TextBlock Text="SHA1" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBox Text="{Binding TextSha1, Mode=OneWay}" AutomationProperties.Name="Text SHA1" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
-
-                            <DockPanel Margin="0,10,0,0">
-                                <Button DockPanel.Dock="Right" Content="Copy" ToolTip="Copy MD5" AutomationProperties.Name="Copy text MD5"
-                                        Command="{Binding CopyHashCommand}" CommandParameter="{Binding TextMd5}"/>
-                                <TextBlock Text="MD5" Style="{StaticResource TextCaption}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBox Text="{Binding TextMd5, Mode=OneWay}" AutomationProperties.Name="Text MD5" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                        </StackPanel>
+                        </ScrollViewer>
                     </Border>
                 </Grid>
             </TabItem>

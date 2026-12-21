@@ -37,15 +37,15 @@ public sealed class WindowPlacement
     /// </summary>
     public bool IsUsable(double screenLeft, double screenTop, double screenWidth, double screenHeight, double minWidth, double minHeight)
     {
-        if (double.IsNaN(Left) || double.IsNaN(Top) || double.IsNaN(Width) || double.IsNaN(Height)) return false;
+        if (!double.IsFinite(Left) || !double.IsFinite(Top) || !double.IsFinite(Width) || !double.IsFinite(Height)) return false;
         if (Width < minWidth || Height < minHeight) return false;
         var right = Left + Width;
-        var bottom = Top + Height;
         var screenRight = screenLeft + screenWidth;
         var screenBottom = screenTop + screenHeight;
         // Require a reasonable chunk of the title bar area to be visible.
         const double minVisible = 80;
+        const double frameInset = 8;
         return right - minVisible > screenLeft && Left + minVisible < screenRight
-            && bottom - minVisible > screenTop && Top + minVisible < screenBottom;
+            && Top >= screenTop - frameInset && Top + minVisible < screenBottom;
     }
 }

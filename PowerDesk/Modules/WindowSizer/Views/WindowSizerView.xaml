@@ -154,7 +154,7 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="Process" Binding="{Binding ProcessName}" Width="130">
+                            <DataGridTextColumn Header="Process" Binding="{Binding ProcessName}" Width="130" MinWidth="90">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -163,13 +163,13 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="X"       Binding="{Binding X}"          Width="64"/>
-                            <DataGridTextColumn Header="Y"       Binding="{Binding Y}"          Width="64"/>
-                            <DataGridTextColumn Header="W"       Binding="{Binding Width}"      Width="64"/>
-                            <DataGridTextColumn Header="H"       Binding="{Binding Height}"     Width="64"/>
-                            <DataGridTextColumn Header="Monitor" Binding="{Binding Monitor}"    Width="90"/>
-                            <DataGridTextColumn Header="State"   Binding="{Binding StateLabel}" Width="94"/>
-                            <DataGridTemplateColumn Header="Top" Width="66">
+                            <DataGridTextColumn Header="X"       Binding="{Binding X}"          Width="64" MinWidth="64"/>
+                            <DataGridTextColumn Header="Y"       Binding="{Binding Y}"          Width="64" MinWidth="64"/>
+                            <DataGridTextColumn Header="W"       Binding="{Binding Width}"      Width="64" MinWidth="64"/>
+                            <DataGridTextColumn Header="H"       Binding="{Binding Height}"     Width="64" MinWidth="64"/>
+                            <DataGridTextColumn Header="Monitor" Binding="{Binding Monitor}"    Width="90" MinWidth="90"/>
+                            <DataGridTextColumn Header="State"   Binding="{Binding StateLabel}" Width="94" MinWidth="94"/>
+                            <DataGridTemplateColumn Header="Top" Width="80" MinWidth="80">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Border Style="{StaticResource Pill}"

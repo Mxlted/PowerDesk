@@ -31,9 +31,15 @@
         <!-- Sidebar -->
         <Border Grid.Column="0" Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
-            <DockPanel>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <!-- Brand -->
-                <Border DockPanel.Dock="Top" Padding="20,18,20,12">
+                <Border Grid.Row="0" Padding="20,18,20,12">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Image Width="30" Height="30"
                                Source="/Assets/Brand/PowerDesk.png"
@@ -47,11 +53,13 @@
                 </Border>
 
                 <!-- Search filter -->
-                <Border DockPanel.Dock="Top" Margin="12,4,12,8">
+                <Border Grid.Row="1" Margin="12,4,12,8">
                     <Grid>
                         <TextBox x:Name="SearchBox" Padding="10,7,34,7" TextChanged="SearchBox_TextChanged"
                                  PreviewKeyDown="SearchBox_PreviewKeyDown"
                                  AutomationProperties.Name="Search tools"
+                                 AutomationProperties.LiveSetting="Polite"
+                                 AutomationProperties.HelpText="Use Up and Down to choose a tool, Enter to open it and Escape to clear."
                                  ToolTip="Find a tool by name or action (Ctrl+F). Use ↑ and ↓ to choose, Enter to open, Esc to clear."/>
                         <Button x:Name="ClearSearch" Content="×" FontSize="16" Padding="0" Width="28" Height="28"
                                 HorizontalAlignment="Right" Margin="0,0,4,0" Visibility="Collapsed"
@@ -83,31 +91,8 @@
                     </Grid>
                 </Border>
 
-                <!-- Bottom (Settings / About) -->
-                <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,12">
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="16,8"/>
-                    <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="Settings"
-                                 AutomationProperties.Name="Settings" ToolTip="PowerDesk settings">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Width="16" Height="16" Stretch="Uniform"
-                                  Data="M 12,8 a 4,4 0 1 0 0.001,0 z M 19.43,12.98 l 2.11,1.65 -2,3.46 -2.49,-1 a 7.7,7.7 0 0 1 -2.06,1.2 l -0.38,2.71 h -4 l -0.38,-2.71 a 7.7,7.7 0 0 1 -2.06,-1.2 l -2.49,1 -2,-3.46 2.11,-1.65 a 7.6,7.6 0 0 1 0,-2.38 L 3.68,8.95 5.68,5.49 8.17,6.5 a 7.7,7.7 0 0 1 2.06,-1.2 L 10.61,2.59 h 4 l 0.38,2.71 a 7.7,7.7 0 0 1 2.06,1.2 l 2.49,-1 2,3.46 -2.11,1.65 a 7.6,7.6 0 0 1 0,2.38 z"
-                                  Fill="{DynamicResource TextSecondaryBrush}"/>
-                            <TextBlock Text="Settings" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavAbout" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="About"
-                                 AutomationProperties.Name="About" ToolTip="About PowerDesk">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Width="16" Height="16" Stretch="Uniform"
-                                  Data="M 12,2 a 10,10 0 1 0 0,20 a 10,10 0 0 0 0,-20 z M 12,7 a 1.2,1.2 0 1 1 0,2.4 a 1.2,1.2 0 0 1 0,-2.4 z M 11,11 h 2 v 7 h -2 z"
-                                  Fill="{DynamicResource TextSecondaryBrush}"/>
-                            <TextBlock Text="About" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </RadioButton>
-                </StackPanel>
-
                 <!-- Main nav -->
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel x:Name="NavStack">
                         <RadioButton x:Name="NavDashboard" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="Dashboard"
                                      AutomationProperties.Name="Dashboard" ToolTip="Dashboard">
@@ -157,7 +142,30 @@
                         </ItemsControl>
                     </StackPanel>
                 </ScrollViewer>
-            </DockPanel>
+
+                <!-- Bottom (Settings / About) -->
+                <StackPanel Grid.Row="3" Margin="0,0,0,12">
+                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="16,8"/>
+                    <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="Settings"
+                                 AutomationProperties.Name="Settings" ToolTip="PowerDesk settings">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Width="16" Height="16" Stretch="Uniform"
+                                  Data="M 12,8 a 4,4 0 1 0 0.001,0 z M 19.43,12.98 l 2.11,1.65 -2,3.46 -2.49,-1 a 7.7,7.7 0 0 1 -2.06,1.2 l -0.38,2.71 h -4 l -0.38,-2.71 a 7.7,7.7 0 0 1 -2.06,-1.2 l -2.49,1 -2,-3.46 2.11,-1.65 a 7.6,7.6 0 0 1 0,-2.38 L 3.68,8.95 5.68,5.49 8.17,6.5 a 7.7,7.7 0 0 1 2.06,-1.2 L 10.61,2.59 h 4 l 0.38,2.71 a 7.7,7.7 0 0 1 2.06,1.2 l 2.49,-1 2,3.46 -2.11,1.65 a 7.6,7.6 0 0 1 0,2.38 z"
+                                  Fill="{DynamicResource TextSecondaryBrush}"/>
+                            <TextBlock Text="Settings" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavAbout" Style="{StaticResource NavItem}" Checked="Nav_Checked" Tag="About"
+                                 AutomationProperties.Name="About" ToolTip="About PowerDesk">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Width="16" Height="16" Stretch="Uniform"
+                                  Data="M 12,2 a 10,10 0 1 0 0,20 a 10,10 0 0 0 0,-20 z M 12,7 a 1.2,1.2 0 1 1 0,2.4 a 1.2,1.2 0 0 1 0,-2.4 z M 11,11 h 2 v 7 h -2 z"
+                                  Fill="{DynamicResource TextSecondaryBrush}"/>
+                            <TextBlock Text="About" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+            </Grid>
         </Border>
 
         <!-- Content area + status bar -->
@@ -171,7 +179,7 @@
             <TextBlock x:Name="SettingsWarning" Visibility="Collapsed" Padding="16,8" TextWrapping="Wrap"
                        Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource WarningBrush}"
                        AutomationProperties.LiveSetting="Polite"/>
-            <ContentControl x:Name="ContentHost" Grid.Row="1" Margin="0"/>
+            <ContentControl x:Name="ContentHost" Grid.Row="1" Margin="0" Focusable="False"/>
             <TextBlock x:Name="ToolMessage" Grid.Row="1" Visibility="Collapsed" Margin="32,24"
                        HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
                        Style="{StaticResource TextSubtitle}" AutomationProperties.LiveSetting="Polite"/>
@@ -189,7 +197,9 @@
                     <Ellipse Grid.Column="0" x:Name="StatusDot" Width="8" Height="8"
                              Fill="{DynamicResource InfoBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                     <TextBlock Grid.Column="1" x:Name="StatusText" VerticalAlignment="Center" Margin="0,0,8,0"
-                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="54"
+                               Focusable="True" KeyboardNavigation.IsTabStop="True" ToolTipService.ShowsToolTipOnKeyboardFocus="True"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                AutomationProperties.LiveSetting="Polite"
                                Foreground="{DynamicResource TextSecondaryBrush}"/>
                     <TextBlock Grid.Column="2" x:Name="AdminBadge" VerticalAlignment="Center"

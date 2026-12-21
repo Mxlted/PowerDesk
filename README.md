@@ -2,7 +2,7 @@
 
 A modular, local-first PC tool hub for Windows - inspired by Microsoft PowerToys, designed to grow one tool at a time.
 
-Current beta release: **v0.5.2**.
+PowerDesk is in beta. This guide describes the source tree. See the [release notes](https://github.com/Mxlted/PowerDesk/releases) for the features included in each download.
 
 PowerDesk currently includes these built-in tools:
 
@@ -16,7 +16,7 @@ PowerDesk currently includes these built-in tools:
 - **FileLockFinder** - drop a file or folder to find lock owners with Windows Restart Manager. Folder scans check up to 512 files across 4,096 entries. A partial scan tells you when a limit was reached or folders were skipped. Choose **Cancel scan** or change the path to discard a scan. **Stop process** requires a verified process ID and start time. After confirmation, PowerDesk checks that the same process still holds a lock, then refreshes the results.
 - **PathEditor** - edit User or Machine PATH entries, check for duplicate or missing folders, and restore backups. Drop folders or programs onto the page to add their folders. Save backs up the original value first. If the backup fails or PowerDesk detects an outside change, it keeps your draft and stops the write. Use **Copy PATH** before reloading to keep your edits.
 
-PowerDesk runs entirely on your machine. No account, no sign-in, no telemetry, no network calls.
+PowerDesk runs locally without an account or internet connection and collects no telemetry.
 
 ---
 
@@ -44,11 +44,13 @@ PowerDesk includes guardrails where possible: StartupPilot has change history wi
 2. Download `PowerDesk.exe` from the latest release.
 3. Double-click to run. No installer, no .NET runtime needed - it's a single self-contained file.
 
-PowerDesk starts unelevated. If you change something that needs administrator rights (HKLM registry, services, all-users startup folder, Machine PATH, hosts file, DNS settings), it'll tell you and offer to relaunch with elevation.
+PowerDesk normally starts without administrator rights. For changes that require them, save your work and choose **Settings → Relaunch as administrator**.
+
+When upgrading, exit PowerDesk from the tray before replacing the executable. The new copy reads your existing settings, profiles, layouts and backups. To keep a snapshot, copy `%LocalAppData%\PowerDesk\` to another folder while the app is closed.
 
 ### Requirements
 
-- Windows 10 (build 1809 / 17763) or Windows 11
+- Windows 10 (version 1809, build 17763) or Windows 11
 - 64-bit (x64)
 
 ---
@@ -62,13 +64,14 @@ PowerDesk starts unelevated. If you change something that needs administrator ri
 - An exclamation mark in the sidebar flags a problem during startup. Hover over the tool for details. If the tool opens, you can still use its available features and retry the failed operation.
 - Global hotkeys for window snapping (defaults: `Ctrl+Alt+Arrow`, `Ctrl+Alt+C`, `Ctrl+Alt+M`)
 - Press `Ctrl+F` to search by tool name or action, such as “flush DNS”, “locked file” or “screen color”. Use `↑` and `↓` to choose a match, `Enter` to open it and `Esc` to clear the search.
-- Press `Ctrl+1` for the dashboard, `Ctrl+,` for settings and `F5` to refresh or rescan in tools that support it.
-- Drag and drop from Explorer anywhere on a tool page: files/folders/checksum files (HashDesk), a file or folder to scan (FileLockFinder), folders to add (PathEditor), hosts files to import (HostProfiles), programs to add to startup (StartupPilot), and layout files to import (MonitorDesk)
-- Window size and position are remembered between runs (and kept on-screen if a monitor goes away)
+- Press `Ctrl+1` for Dashboard or `Ctrl+,` for Settings. `F5` refreshes WindowSizer, StartupPilot, MonitorDesk, DnsDesk, HostProfiles, FileLockFinder or PathEditor, even with focus in the sidebar. FileLockFinder needs a target. PathEditor asks before discarding edits.
+- In WindowSizer’s shortcut recorder, `Esc` clears the combination and `Tab` moves to the action list. In HashDesk’s **Text** tab, `Ctrl+Enter` computes the hashes.
+- Drop files from Explorer onto HashDesk, FileLockFinder, PathEditor, HostProfiles, StartupPilot or MonitorDesk. The original files stay in place. If a drag source only allows moving files, use the tool’s picker instead.
+- PowerDesk remembers the window size and position and adjusts to each display’s scale. At the minimum window size (1120 × 680 in Windows layout units), scroll across wide tables to see all columns. Hover over a long status message or tab to it to read the full text.
 - Launching PowerDesk again brings the existing window forward. Cancelling an administrator prompt leaves that window running.
 - Saved monitor layouts and editable display positions
 - Admin-aware utilities for startup control, DNS, hosts profiles, file locks, and PATH
-- IPv4/IPv6 DNS profile handling that skips IPv6 writes when the adapter has no usable IPv6 route
+- Static DNS profiles skip IPv6 when the adapter has no usable IPv6 route. Automatic DNS can still clear manual IPv6 servers.
 - Local data only - settings live in `%LocalAppData%\PowerDesk\`
 
 ---
@@ -83,7 +86,7 @@ cd PowerDesk
 dotnet run --project .\PowerDesk\PowerDesk.csproj
 ```
 
-Run the unit tests (xUnit, no admin rights needed, nothing on the machine is modified):
+Run the xUnit suite without administrator rights. Tests use disposable files and simulated system changes.
 
 ```powershell
 dotnet test .\PowerDesk.slnx -c Release
@@ -95,12 +98,7 @@ Build, test, and publish a single-file self-contained release into `.\build\` in
 .\build.ps1            # add -SkipTests to publish without running the suite
 ```
 
-The output is `.\build\PowerDesk.exe` (plus `build-info.txt` with the version and SHA-256). Equivalent manual command:
-
-```powershell
-dotnet publish .\PowerDesk\PowerDesk.csproj -c Release -r win-x64 --self-contained `
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ".\build"
-```
+The build folder contains `PowerDesk.exe`, this README, the license and `build-info.txt` with the version and SHA-256. To check the executable, compare the recorded hash with `Get-FileHash .\build\PowerDesk.exe -Algorithm SHA256`.
 
 ---
 

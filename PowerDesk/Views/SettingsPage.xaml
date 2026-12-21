@@ -24,7 +24,7 @@
                             <TextBlock Text="Theme"/>
                             <TextBlock Text="Choose how PowerDesk looks." Style="{StaticResource TextCaption}"/>
                         </StackPanel>
-                        <ComboBox Grid.Column="1" x:Name="ThemeBox" SelectionChanged="Theme_Changed">
+                        <ComboBox Grid.Column="1" x:Name="ThemeBox" AutomationProperties.Name="Theme" SelectionChanged="Theme_Changed">
                             <ComboBoxItem Content="Dark" Tag="Dark"/>
                             <ComboBoxItem Content="Light" Tag="Light"/>
                             <ComboBoxItem Content="OLED Dark" Tag="OledDark"/>
@@ -72,7 +72,7 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Style="{StaticResource TextSubtitle}" Text="Diagnostics"/>
-                    <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0">
+                    <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap">
                         <Run Text="Log file: "/>
                         <Run x:Name="LogPathRun" FontFamily="Consolas"/>
                     </TextBlock>

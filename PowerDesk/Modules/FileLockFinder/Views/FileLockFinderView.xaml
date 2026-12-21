@@ -99,19 +99,19 @@
 
             <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
                 <Grid>
-                    <DataGrid ItemsSource="{Binding Processes}" SelectedItem="{Binding SelectedProcess}" IsReadOnly="True"
+                    <DataGrid AutomationProperties.Name="Locking processes" ItemsSource="{Binding Processes}" SelectedItem="{Binding SelectedProcess}" IsReadOnly="True"
                               Visibility="{Binding HasProcesses, Converter={StaticResource BoolToVis}}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Process" Binding="{Binding DisplayName}" Width="*">
+                            <DataGridTextColumn Header="Process" Binding="{Binding DisplayName}" Width="*" MinWidth="120">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="PID" Binding="{Binding ProcessId}" Width="80"/>
-                            <DataGridTextColumn Header="Kind" Binding="{Binding KindLabel}" Width="90"/>
-                            <DataGridTextColumn Header="Path" Binding="{Binding ProcessPath}" Width="2*">
+                            <DataGridTextColumn Header="PID" Binding="{Binding ProcessId}" Width="80" MinWidth="80"/>
+                            <DataGridTextColumn Header="Kind" Binding="{Binding KindLabel}" Width="90" MinWidth="90"/>
+                            <DataGridTextColumn Header="Path" Binding="{Binding ProcessPath}" Width="2*" MinWidth="150">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -119,8 +119,8 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="Restartable" Binding="{Binding RestartableLabel}" Width="95"/>
-                            <DataGridTextColumn Header="Started" Binding="{Binding StartTimeLabel}" Width="150"/>
+                            <DataGridTextColumn Header="Restartable" Binding="{Binding RestartableLabel}" Width="106" MinWidth="106"/>
+                            <DataGridTextColumn Header="Started" Binding="{Binding StartTimeLabel}" Width="156" MinWidth="156"/>
                         </DataGrid.Columns>
                     </DataGrid>
 
@@ -165,7 +165,7 @@
                             </StackPanel>
                             <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,14"/>
                             <TextBlock Text="Path" Style="{StaticResource TextCaption}"/>
-                            <TextBox Text="{Binding ProcessPath, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"
+                            <TextBox AutomationProperties.Name="Process executable path" Text="{Binding ProcessPath, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"
                                      ToolTip="Read-only. Select and copy if needed."/>
                             <TextBlock Text="Window" Style="{StaticResource TextCaption}" Margin="0,12,0,0"/>
                             <TextBlock Text="{Binding MainWindowTitle, TargetNullValue=-}" TextWrapping="Wrap"/>

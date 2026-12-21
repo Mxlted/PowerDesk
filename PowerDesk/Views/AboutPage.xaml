@@ -37,7 +37,7 @@
                         <TextBlock Grid.Row="1" Grid.Column="0" Text="Runtime"     Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
                         <TextBlock Grid.Row="1" Grid.Column="1" x:Name="RuntimeText" Margin="0,6,0,0"/>
                         <TextBlock Grid.Row="2" Grid.Column="0" Text="Telemetry"   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="None. PowerDesk makes no network calls." Margin="0,6,0,0"/>
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="None. PowerDesk works offline." Margin="0,6,0,0"/>
                         <TextBlock Grid.Row="3" Grid.Column="0" Text="Accounts"    Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
                         <TextBlock Grid.Row="3" Grid.Column="1" Text="No sign-in required." Margin="0,6,0,0"/>
                     </Grid>
