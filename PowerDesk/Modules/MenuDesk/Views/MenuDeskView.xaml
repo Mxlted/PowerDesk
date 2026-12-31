@@ -1,0 +1,376 @@
+<UserControl x:Class="PowerDesk.Modules.MenuDesk.Views.MenuDeskView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shared="clr-namespace:PowerDesk.Shared"
+             xmlns:m="clr-namespace:PowerDesk.Modules.MenuDesk.Models"
+             Background="{DynamicResource SurfaceBaseBrush}"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+    <UserControl.Resources>
+        <Style x:Key="ScanGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+            <Style.Triggers>
+                <Trigger Property="HasItems" Value="False">
+                    <Setter Property="HeadersVisibility" Value="None"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <!-- Cell text that trims instead of clipping and shows the full value on hover. -->
+        <Style x:Key="TrimCell" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Style>
+        <Style x:Key="PlacesCell" TargetType="TextBlock" BasedOn="{StaticResource TrimCell}">
+            <Setter Property="ToolTip" Value="{Binding PlacesDetail}"/>
+        </Style>
+        <Style x:Key="MonoValue" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Resources>
+
+    <UserControl.InputBindings>
+        <KeyBinding Key="F5" Command="{Binding RescanCommand}"/>
+    </UserControl.InputBindings>
+
+    <Grid Margin="{StaticResource PageInset}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <DockPanel Grid.Row="0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Restore all" Margin="0,0,8,0" Command="{Binding RestoreAllCommand}"
+                        ToolTip="Turn on everything that PowerDesk turned off."/>
+                <Button Content="Rescan" Style="{StaticResource PrimaryButton}" Command="{Binding RescanCommand}"
+                        ToolTip="Read the registry and installed apps again (F5)."/>
+            </StackPanel>
+            <StackPanel Margin="0,0,12,0">
+                <WrapPanel>
+                    <TextBlock Style="{StaticResource TextDisplay}" Text="MenuDesk" AutomationProperties.HeadingLevel="Level1"/>
+                    <TextBlock Style="{StaticResource TextCaption}" VerticalAlignment="Center" Margin="12,0,0,0"
+                               Text="{Binding LastScan, StringFormat='Last full scan {0:HH:mm:ss}', TargetNullValue='No full scan yet'}"/>
+                </WrapPanel>
+                <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Text="Changes apply to your account only. On Windows 11, most entries are under Show more options."/>
+            </StackPanel>
+        </DockPanel>
+
+        <StackPanel Grid.Row="1">
+            <TextBlock Text="{Binding ScanWarning}" Margin="0,10,0,0" TextWrapping="Wrap"
+                       Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"
+                       Visibility="{Binding ScanWarning, Converter={StaticResource NullToVis}}"/>
+            <DockPanel Margin="0,10,0,0" Visibility="{Binding RestartNotice, Converter={StaticResource NullToVis}}">
+                <Button DockPanel.Dock="Right" Content="Restart File Explorer" Margin="12,0,0,0" VerticalAlignment="Center"
+                        Command="{Binding RestartExplorerCommand}"
+                        ToolTip="Close and reopen the taskbar and desktop. Open folder windows close."/>
+                <TextBlock Text="{Binding RestartNotice}" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+            <ProgressBar IsIndeterminate="True" Height="3" Margin="0,12,0,0" BorderThickness="0"
+                         Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"/>
+        </StackPanel>
+
+        <Border Grid.Row="2" Style="{StaticResource SummaryBar}" Margin="0,14,0,8" Padding="14,10">
+            <UniformGrid Rows="1">
+                <StackPanel>
+                    <TextBlock Text="Entries" Style="{StaticResource TextCaption}"/>
+                    <TextBlock Text="{Binding EntryCount}" Style="{StaticResource TextSubtitle}"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="On" Style="{StaticResource TextCaption}"/>
+                    <TextBlock Text="{Binding OnCount}" Style="{StaticResource TextSubtitle}"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="Off" Style="{StaticResource TextCaption}"/>
+                    <TextBlock Text="{Binding OffCount}" Style="{StaticResource TextSubtitle}"/>
+                </StackPanel>
+                <StackPanel ToolTip="Entries that PowerDesk turned off somewhere. Restore all turns them back on.">
+                    <TextBlock Text="Changed here" Style="{StaticResource TextCaption}"/>
+                    <TextBlock Text="{Binding ChangedCount}" Style="{StaticResource TextSubtitle}"/>
+                </StackPanel>
+            </UniformGrid>
+        </Border>
+
+        <WrapPanel Grid.Row="3" Margin="0,4,0,14">
+            <TextBox Width="178" Tag="Search entries" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                     ToolTip="Search by name, publisher, program or file type." AutomationProperties.Name="Search entries"/>
+            <ComboBox Width="154" Margin="12,0,0,0" SelectedValuePath="Tag" SelectedValue="{Binding PlaceFilter}"
+                      ToolTip="Show entries for one kind of right-click." AutomationProperties.Name="Place filter">
+                <ComboBoxItem Content="All places"        Tag="{x:Static m:MenuPlaces.None}"/>
+                <ComboBoxItem Content="Any file"          Tag="{x:Static m:MenuPlaces.Files}"/>
+                <ComboBoxItem Content="Certain file types" Tag="{x:Static m:MenuPlaces.FileTypes}"/>
+                <ComboBoxItem Content="Folders"           Tag="{x:Static m:MenuPlaces.Folders}"/>
+                <ComboBoxItem Content="Folder background" Tag="{x:Static m:MenuPlaces.Background}"/>
+                <ComboBoxItem Content="Desktop"           Tag="{x:Static m:MenuPlaces.Desktop}"/>
+                <ComboBoxItem Content="Drives"            Tag="{x:Static m:MenuPlaces.Drives}"/>
+            </ComboBox>
+            <ComboBox Width="108" Margin="8,0,0,0" SelectedValuePath="Tag" SelectedValue="{Binding StateFilter}"
+                      ToolTip="Filter by on or off." AutomationProperties.Name="Status filter">
+                <ComboBoxItem Content="All states" Tag="{x:Static m:MenuStateFilter.All}"/>
+                <ComboBoxItem Content="On"         Tag="{x:Static m:MenuStateFilter.On}"/>
+                <ComboBoxItem Content="Off"        Tag="{x:Static m:MenuStateFilter.Off}"/>
+            </ComboBox>
+            <CheckBox Content="Windows entries" Margin="12,0,0,0" VerticalAlignment="Center" IsChecked="{Binding ShowWindowsEntries}"
+                      ToolTip="Include entries that come with Windows."/>
+        </WrapPanel>
+
+        <Grid Grid.Row="4" IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="380"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" CornerRadius="4">
+                <Grid>
+                    <DataGrid x:Name="EntriesGrid" Style="{StaticResource ScanGrid}" FrozenColumnCount="2" AutomationProperties.Name="Menu entries"
+                              ItemsSource="{Binding EntriesView}"
+                              SelectedItem="{Binding SelectedEntry}"
+                              SelectionMode="Extended"
+                              IsReadOnly="True"
+                              PreviewMouseRightButtonDown="DataGrid_PreviewMouseRightButtonDown"
+                              ContextMenuOpening="DataGrid_ContextMenuOpening">
+                        <DataGrid.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Turn on or off"     Click="ToggleMenu_Click"/>
+                                <MenuItem Header="Open file location" Click="OpenLocationMenu_Click"/>
+                                <MenuItem Header="Copy details"       Click="CopyDetailsMenu_Click"/>
+                            </ContextMenu>
+                        </DataGrid.ContextMenu>
+                        <DataGrid.Columns>
+                            <!-- A star column lets the others shrink to MinWidth, so each needs one that fits its content. -->
+                            <DataGridTemplateColumn Header="" Width="40" MinWidth="40" CanUserResize="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Image Source="{Binding Icon}" Width="16" Height="16"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" MinWidth="200" MaxWidth="320" ElementStyle="{StaticResource TrimCell}"/>
+                            <DataGridTemplateColumn Header="" Width="62" MinWidth="62" CanUserResize="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <shared:RequestCheckBox IsChecked="{Binding IsOn, Mode=OneWay}"
+                                                  AutomationProperties.Name="{Binding Name, StringFormat='Show {0} in menus'}"
+                                                  ToggleRequested="EntryToggle_Requested">
+                                            <CheckBox.Style>
+                                                <Style TargetType="CheckBox" BasedOn="{StaticResource ToggleSwitch}">
+                                                    <Setter Property="ToolTip" Value="Turn this entry on or off everywhere it appears."/>
+                                                    <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CanChange}" Value="False">
+                                                            <Setter Property="IsEnabled" Value="False"/>
+                                                            <Setter Property="ToolTip" Value="{Binding LockReason}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </CheckBox.Style>
+                                        </shared:RequestCheckBox>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Status"    Binding="{Binding StatusLabel}" Width="120" MinWidth="120"/>
+                            <DataGridTextColumn Header="Shows on"  Binding="{Binding PlacesLabel}" Width="180" MinWidth="120" ElementStyle="{StaticResource PlacesCell}"/>
+                            <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}"   Width="160" MinWidth="120" ElementStyle="{StaticResource TrimCell}"/>
+                            <DataGridTemplateColumn Header="" Width="Auto" MinWidth="80">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource Pill}" ToolTip="{Binding FlagNote}"
+                                                Visibility="{Binding Flag, Converter={StaticResource NullToVis}}">
+                                            <TextBlock Text="{Binding Flag}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource TextCaption}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <!-- Empty state -->
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Margin="16"
+                                Visibility="{Binding EntriesView.IsEmpty, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="No menu entries to show" Style="{StaticResource TextSubtitle}"
+                                   HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock TextWrapping="Wrap" TextAlignment="Center" Text="Run a scan or loosen the search and filters above."
+                                   Style="{StaticResource TextCaption}" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="1" Style="{StaticResource Inspector}">
+                <!-- Tab content inherits the blue, semibold text of its header unless it is reset here. -->
+                <TabControl>
+                    <TabItem Header="Details">
+                        <Grid Margin="0,12,0,0" TextElement.Foreground="{DynamicResource TextPrimaryBrush}" TextElement.FontWeight="Normal">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Visibility="{Binding SelectedEntry, Converter={StaticResource NullToVis}, ConverterParameter=invert}">
+                                <TextBlock Text="No entry selected" Style="{StaticResource TextSubtitle}"
+                                           HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="Pick a row in the table to see details." Style="{StaticResource TextCaption}"
+                                           HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                            </StackPanel>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                          Visibility="{Binding SelectedEntry, Converter={StaticResource NullToVis}}">
+                                <StackPanel DataContext="{Binding SelectedEntry}">
+                                    <TextBlock Text="{Binding Name}" Style="{StaticResource TextSubtitle}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding StatusLabel}" Foreground="{DynamicResource AccentBrush}" FontSize="12"/>
+                                    <TextBlock Text="{Binding Origin}" Style="{StaticResource TextCaption}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding LockReason}" Foreground="{DynamicResource WarningBrush}" FontSize="12" TextWrapping="Wrap"
+                                               Margin="0,8,0,0" Visibility="{Binding LockReason, Converter={StaticResource NullToVis}}"/>
+                                    <TextBlock Text="{Binding MissingNote}" Foreground="{DynamicResource WarningBrush}" FontSize="12" TextWrapping="Wrap"
+                                               Margin="0,8,0,0" Visibility="{Binding MissingNote, Converter={StaticResource NullToVis}}"/>
+                                    <TextBlock Text="{Binding ShiftNote}" Style="{StaticResource TextCaption}" TextWrapping="Wrap"
+                                               Margin="0,8,0,0" Visibility="{Binding ShiftNote, Converter={StaticResource NullToVis}}"/>
+                                    <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,12"/>
+
+                                    <TextBlock Text="Shows on" Style="{StaticResource TextCaption}"/>
+                                    <ItemsControl ItemsSource="{Binding Placements}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel MinHeight="26">
+                                                    <shared:RequestCheckBox DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                              Style="{StaticResource ToggleSwitch}"
+                                                              IsChecked="{Binding IsOn, Mode=OneWay}" IsEnabled="{Binding CanChange}"
+                                                              AutomationProperties.Name="{Binding Text, StringFormat='Show on {0}'}"
+                                                              ToolTip="Turn this entry on or off here only."
+                                                              ToggleRequested="PlaceToggle_Requested"
+                                                              Visibility="{Binding DataContext.HasPlaceSwitches, Converter={StaticResource BoolToVis},
+                                                                           RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Detail}" TextWrapping="Wrap"/>
+                                                        <!-- When no place can be changed, the reason is at the top instead. -->
+                                                        <TextBlock Text="{Binding LockReason}" TextWrapping="Wrap">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource TextCaption}">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding LockReason}" Value="{x:Null}">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Value="False" Binding="{Binding DataContext.CanChange,
+                                                                                     RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="One setting covers every place. It takes effect after File Explorer restarts."
+                                               Style="{StaticResource TextCaption}" TextWrapping="Wrap" Margin="0,4,0,0"
+                                               Visibility="{Binding UsesBlockList, Converter={StaticResource BoolToVis}}"/>
+
+                                    <StackPanel Visibility="{Binding Condition, Converter={StaticResource NullToVis}}">
+                                        <TextBlock Text="Only when" Style="{StaticResource TextCaption}" Margin="0,10,0,0"/>
+                                        <TextBlock Text="{Binding Condition}" Style="{StaticResource MonoValue}"/>
+                                    </StackPanel>
+                                    <StackPanel Visibility="{Binding Command, Converter={StaticResource NullToVis}}">
+                                        <TextBlock Margin="0,10,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource TextCaption}">
+                                                    <Setter Property="Text" Value="Component ID"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static m:MenuEntryKind.Command}">
+                                                            <Setter Property="Text" Value="Command"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Command}" Style="{StaticResource MonoValue}"/>
+                                    </StackPanel>
+                                    <StackPanel Visibility="{Binding Program, Converter={StaticResource NullToVis}}">
+                                        <TextBlock Margin="0,10,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource TextCaption}">
+                                                    <Setter Property="Text" Value="Program"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static m:MenuEntryKind.App}">
+                                                            <Setter Property="Text" Value="Package"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Program}" Style="{StaticResource MonoValue}"/>
+                                    </StackPanel>
+                                    <StackPanel Visibility="{Binding RegistryPaths, Converter={StaticResource NullToVis}}">
+                                        <TextBlock Text="Registry" Style="{StaticResource TextCaption}" Margin="0,10,0,0"/>
+                                        <TextBlock Text="{Binding RegistryPaths}" Style="{StaticResource MonoValue}"/>
+                                    </StackPanel>
+                                    <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,12"/>
+                                    <WrapPanel>
+                                        <Button Content="Open location" Click="OpenLocation_Click" Margin="0,0,8,8"
+                                                ToolTip="Show the program in Explorer."/>
+                                        <Button Content="Copy details" Click="CopyDetails_Click" Margin="0,0,8,8"
+                                                ToolTip="Copy everything shown here to the clipboard."/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </TabItem>
+
+                    <TabItem Header="History">
+                        <ScrollViewer Margin="0,12,0,0" VerticalScrollBarVisibility="Auto"
+                                      TextElement.Foreground="{DynamicResource TextPrimaryBrush}" TextElement.FontWeight="Normal">
+                            <Grid MinHeight="194" Height="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Button Content="Undo last" Style="{StaticResource PrimaryButton}" Command="{Binding UndoLastCommand}"
+                                        HorizontalAlignment="Left" Margin="0,0,0,8"
+                                        ToolTip="Revert the most recent change that has not already been undone."/>
+                                <Grid Grid.Row="1">
+                                    <DataGrid AutomationProperties.Name="Change history" ItemsSource="{Binding HistoryView}" IsReadOnly="True" SelectionMode="Single">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="When"   Binding="{Binding TimestampDisplay}" Width="126" MinWidth="126"/>
+                                            <DataGridTextColumn Header="Entry"  Binding="{Binding EntryName}"        Width="*" MinWidth="80" ElementStyle="{StaticResource TrimCell}"/>
+                                            <DataGridTextColumn Header="Change" Binding="{Binding Change}"           Width="90" MinWidth="90"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                    <TextBlock Text="No changes recorded yet." Style="{StaticResource TextCaption}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                               Visibility="{Binding HistoryView.IsEmpty, Converter={StaticResource BoolToVis}}"/>
+                                </Grid>
+                            </Grid>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <TabItem Header="Bulk">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      TextElement.Foreground="{DynamicResource TextPrimaryBrush}" TextElement.FontWeight="Normal">
+                            <StackPanel Margin="0,12,0,0">
+                                <TextBlock Style="{StaticResource TextSubtitle}" Text="Bulk actions"/>
+                                <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                           Text="Select one or more rows in the table (Ctrl/Shift+click), then apply. Undo last reverts the whole group."/>
+                                <Button Content="Turn on selected" Margin="0,12,0,0" Click="BulkOn_Click"
+                                        ToolTip="Show every selected entry in menus."/>
+                                <Button Content="Turn off selected" Style="{StaticResource DangerButton}" Margin="0,8,0,0" Click="BulkOff_Click"
+                                        ToolTip="Hide every selected entry from menus."/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                </TabControl>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

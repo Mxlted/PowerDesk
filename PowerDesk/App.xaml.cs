@@ -16,6 +16,7 @@ using PowerDesk.Modules.DnsDesk;
 using PowerDesk.Modules.FileLockFinder;
 using PowerDesk.Modules.HashDesk;
 using PowerDesk.Modules.HostProfiles;
+using PowerDesk.Modules.MenuDesk;
 using PowerDesk.Modules.MonitorDesk;
 using PowerDesk.Modules.PathEditor;
 using PowerDesk.Modules.StartupPilot;
@@ -153,6 +154,7 @@ public partial class App : Application
         Modules.Register(new ColorPickerModule(Logger, Status));
         Modules.Register(new FileLockFinderModule(Logger, Status, RecentActions, Permissions, Confirm));
         Modules.Register(new PathEditorModule(Logger, Storage, Status, RecentActions, Permissions, Confirm));
+        Modules.Register(new MenuDeskModule(Logger, Storage, Status, RecentActions, Icons, Confirm));
 
         Navigation = new ToolNavigation(Modules.Modules);
         Tray = new TrayIconService(Logger);

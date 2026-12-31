@@ -1,6 +1,6 @@
 # PowerDesk
 
-PowerDesk is a set of nine Windows utilities inspired by Microsoft PowerToys. They run from one `.exe` and work offline. PowerDesk doesn't need an account or collect telemetry.
+PowerDesk is a set of ten Windows utilities inspired by Microsoft PowerToys. They run from one `.exe` and work offline. PowerDesk doesn't need an account or collect telemetry.
 
 **[Download PowerDesk.exe](https://github.com/Mxlted/PowerDesk/releases/latest/download/PowerDesk.exe)** · [Release notes and checksums](https://github.com/Mxlted/PowerDesk/releases/latest)
 
@@ -102,6 +102,14 @@ Click **Pick screen**, then click the pixel you want. Right-click, press `Esc` o
 
 On the main page, enter a HEX, RGB or HSL value and press `Enter` to add it to recent colors. **Choose color** shows the old and new colors side by side. Use the arrow keys in the color field to adjust saturation and lightness. Hold `Shift` for larger steps.
 
+### MenuDesk
+
+See what Windows and your apps add to Explorer's right-click menu, then turn off what you don't use. A switch covers every place an entry appears. To hide something on folders but keep it on files, select it and use the switches under **Details**. Check **Windows entries** to include the ones that come with Windows.
+
+Nothing is uninstalled, and other accounts on the PC keep their menus. MenuDesk leaves out the command that double-click runs, so files still open the same way. Most changes show the next time you right-click. App packages and some extensions can only be switched for all places at once, and need **Restart File Explorer**, which closes open folder windows.
+
+Use **History → Undo last** to revert a change or **Restore all** to turn everything back on. Entries stay off without PowerDesk, so restore them before you remove it. If you've already removed it, search for `Hidden by PowerDesk` under `HKEY_CURRENT_USER\Software` in Registry Editor. Delete each value it finds, then the key it was in if nothing else is left there.
+
 ## Settings and backups
 
 Go to **Settings → Open settings folder** to browse `%LocalAppData%\PowerDesk\`.
@@ -115,6 +123,7 @@ Modules\MonitorDesk\settings.json      Monitor layouts
 Modules\HostProfiles\settings.json     Hosts profiles
 Modules\HostProfiles\hosts-backup-*    Original hosts files
 Modules\PathEditor\settings.json       PATH backups
+Modules\MenuDesk\settings.json         Menu change history
 ```
 
 If a settings file is missing or damaged, PowerDesk looks for a readable `.tmp` or `.bak` copy. When it recovers a damaged file, it keeps the original with a `.unreadable-…` suffix. If recovery fails, PowerDesk lists the affected files and stops saving to them. Exit the app before repairing or moving those files.

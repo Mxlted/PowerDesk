@@ -1,6 +1,7 @@
 using PowerDesk.Core.Models;
 using PowerDesk.Core.Storage;
 using PowerDesk.Modules.HostProfiles.Models;
+using PowerDesk.Modules.MenuDesk.Models;
 using PowerDesk.Modules.MonitorDesk.Models;
 using PowerDesk.Modules.PathEditor.Models;
 using PowerDesk.Modules.StartupPilot.Models;
@@ -164,6 +165,8 @@ public sealed class JsonStorageServiceTests : IDisposable
         await Check<MonitorDeskSettings>("layoutPresets", "[{\"name\":\"desk\"}]", s => s.LayoutPresets.Single().Name == "desk");
         await Check<HostProfilesSettings>("profiles", "[{\"name\":\"local\"}]", s => s.Profiles.Single().Name == "local");
         await Check<PathEditorSettings>("backups", "[{\"value\":\"%SystemRoot%\"}]", s => s.Backups.Single().Value == "%SystemRoot%");
+        await Check<MenuDeskSettings>("history", "[{\"switches\":[{\"kind\":0,\"class\":\"*\",\"key\":\"tool\"}]}]",
+            s => s.History.Single().Switches.Single() == new MenuSwitch(MenuSwitchKind.Command, "*", "tool"));
 
         async Task Check<T>(string key, string value, Func<T, bool> matches) where T : class, new()
         {
