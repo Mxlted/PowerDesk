@@ -57,7 +57,7 @@
                                Text="{Binding LastScan, StringFormat='Last full scan {0:HH:mm:ss}', TargetNullValue='No full scan yet'}"/>
                 </WrapPanel>
                 <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Text="Changes apply to your account only. On Windows 11, most entries are under Show more options."/>
+                           Text="Turning entries on or off affects only your account. On Windows 11, most entries are under Show more options."/>
             </StackPanel>
         </DockPanel>
 
@@ -120,7 +120,8 @@
                       ToolTip="Include entries that come with Windows."/>
         </WrapPanel>
 
-        <Grid Grid.Row="4" IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}">
+        <Grid x:Name="WorkArea" Grid.Row="4" IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+              IsEnabledChanged="WorkArea_IsEnabledChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="380"/>
@@ -135,11 +136,16 @@
                               IsReadOnly="True"
                               PreviewMouseRightButtonDown="DataGrid_PreviewMouseRightButtonDown"
                               ContextMenuOpening="DataGrid_ContextMenuOpening">
+                        <DataGrid.InputBindings>
+                            <KeyBinding Key="Delete" Command="{Binding DeleteCommand}" CommandParameter="{Binding SelectedItems, ElementName=EntriesGrid}"/>
+                        </DataGrid.InputBindings>
                         <DataGrid.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="Turn on or off"     Click="ToggleMenu_Click"/>
                                 <MenuItem Header="Open file location" Click="OpenLocationMenu_Click"/>
                                 <MenuItem Header="Copy details"       Click="CopyDetailsMenu_Click"/>
+                                <Separator/>
+                                <MenuItem Header="Delete"             Click="DeleteMenu_Click"/>
                             </ContextMenu>
                         </DataGrid.ContextMenu>
                         <DataGrid.Columns>
@@ -185,9 +191,10 @@
                                             <TextBlock Text="{Binding Flag}">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource TextCaption}">
+                                                        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsMissing}" Value="True">
-                                                                <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                                                            <DataTrigger Binding="{Binding MissingNote}" Value="{x:Null}">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -322,6 +329,8 @@
                                                 ToolTip="Show the program in Explorer."/>
                                         <Button Content="Copy details" Click="CopyDetails_Click" Margin="0,0,8,8"
                                                 ToolTip="Copy everything shown here to the clipboard."/>
+                                        <Button Content="Delete" Click="Delete_Click" Margin="0,0,0,8"
+                                                ToolTip="Remove this entry from the registry. PowerDesk asks first and keeps a copy."/>
                                     </WrapPanel>
                                 </StackPanel>
                             </ScrollViewer>
@@ -336,11 +345,15 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                 </Grid.RowDefinitions>
-                                <Button Content="Undo last" Style="{StaticResource PrimaryButton}" Command="{Binding UndoLastCommand}"
-                                        HorizontalAlignment="Left" Margin="0,0,0,8"
-                                        ToolTip="Revert the most recent change that has not already been undone."/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button Content="Undo last" Style="{StaticResource PrimaryButton}" Command="{Binding UndoLastCommand}"
+                                            ToolTip="Revert the most recent change that has not already been undone."/>
+                                    <Button Content="Put back" Margin="8,0,0,0" Command="{Binding PutBackCommand}"
+                                            ToolTip="Put back the deleted entry that is selected below."/>
+                                </StackPanel>
                                 <Grid Grid.Row="1">
-                                    <DataGrid AutomationProperties.Name="Change history" ItemsSource="{Binding HistoryView}" IsReadOnly="True" SelectionMode="Single">
+                                    <DataGrid AutomationProperties.Name="Change history" ItemsSource="{Binding HistoryView}"
+                                              SelectedItem="{Binding SelectedChange}" IsReadOnly="True" SelectionMode="Single">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn Header="When"   Binding="{Binding TimestampDisplay}" Width="126" MinWidth="126"/>
                                             <DataGridTextColumn Header="Entry"  Binding="{Binding EntryName}"        Width="*" MinWidth="80" ElementStyle="{StaticResource TrimCell}"/>
@@ -366,6 +379,14 @@
                                         ToolTip="Show every selected entry in menus."/>
                                 <Button Content="Turn off selected" Style="{StaticResource DangerButton}" Margin="0,8,0,0" Click="BulkOff_Click"
                                         ToolTip="Hide every selected entry from menus."/>
+                                <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,16"/>
+                                <TextBlock Style="{StaticResource TextSubtitle}" Text="Delete"/>
+                                <TextBlock Style="{StaticResource TextCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                           Text="You can always delete entries marked Missing. Turning off one that still works hides it just as well."/>
+                                <CheckBox Content="Allow deleting entries that still work" Margin="0,12,0,0" IsChecked="{Binding AllowDeletingWorking}"
+                                          ToolTip="Entries that come with Windows or belong to an app package stay either way."/>
+                                <Button Content="Delete selected" Style="{StaticResource DangerButton}" Margin="0,12,0,0" Click="BulkDelete_Click"
+                                        ToolTip="Remove every selected entry from the registry. PowerDesk asks first and keeps a copy."/>
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>

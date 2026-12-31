@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -24,9 +27,12 @@ public sealed class MenuDeskTests
             nint security, out SafeRegistryHandle result, nint disposition);
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegSetValueExW(SafeRegistryHandle key, string name, int reserved, int type, byte[] data, int size);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegQueryValueExW(SafeRegistryHandle key, string name, nint reserved, out int type, [Out] byte[] data, ref int size);
 
         private const int AllAccess = 0xF003F, CreateLink = 2, LinkValue = 6;
         private readonly string _dir = Directory.CreateTempSubdirectory("PowerDeskTests-").FullName;
+        public string Folder => _dir;
         public readonly RegistryKey User, Machine;
         public readonly MenuRegistry Registry;
         public MenuScanSources Sources = new();
@@ -56,6 +62,20 @@ public sealed class MenuDeskTests
         {
             using var key = hive.CreateSubKey(path);
             key.SetValue(name, value);
+        }
+
+        public static bool Exists(RegistryKey hive, string path)
+        {
+            using var key = hive.OpenSubKey(path);
+            return key is not null;
+        }
+
+        /// <summary>Writes a value as an app can, whether or not .NET has a type for it.</summary>
+        public static void SetRaw(RegistryKey hive, string path, string name, int type, params byte[] data)
+        {
+            using var key = hive.CreateSubKey(path);
+            // Windows completes text that has no end when zeros happen to follow it in memory.
+            Assert.Equal(0, RegSetValueExW(key.Handle, name, 0, type, [.. data, 0xFF, 0xFF], data.Length));
         }
 
         /// <summary>A key that Windows refuses to open: a link to one that only the system can read.</summary>
@@ -100,7 +120,7 @@ public sealed class MenuDeskTests
 
         private static string DumpAll(RegistryKey key, string path)
         {
-            var lines = key.GetValueNames().Order().Select(n => $"{path}|{n}={key.GetValue(n, null, RegistryValueOptions.DoNotExpandEnvironmentNames)}").ToList();
+            var lines = key.GetValueNames().Order().Select(n => $"{path}|{n}={Raw(key, n)}").ToList();
             foreach (var name in key.GetSubKeyNames())
             {
                 using var child = key.OpenSubKey(name)!;
@@ -109,6 +129,13 @@ public sealed class MenuDeskTests
                 lines.Add(content);
             }
             return string.Join("\n", lines.Where(l => l.Length > 0));
+        }
+
+        private static string Raw(RegistryKey key, string name)
+        {
+            var (data, size) = (new byte[4096], 4096);
+            Assert.Equal(0, RegQueryValueExW(key.Handle, name, 0, out var type, data, ref size));
+            return $"{type}:{Convert.ToHexString(data, 0, size)}";
         }
     }
 
@@ -200,10 +227,10 @@ public sealed class MenuDeskTests
     [Fact]
     public void ComponentFile_FindsTheRealFile()
     {
-        Assert.Equal(@"C:\App\menu.dll", MenuDeskLogic.ComponentFile(@"""C:\App\menu.dll""", null, @"C:\Sys"));
-        Assert.Equal(@"C:\Sys\ntshrui.dll", MenuDeskLogic.ComponentFile("ntshrui.dll", null, @"C:\Sys"));
-        Assert.Equal(@"C:\App\My Menu.dll", MenuDeskLogic.ComponentFile("mscoree.dll", "file:///C:/App/My%20Menu.dll", @"C:\Sys"));
-        Assert.Equal("", MenuDeskLogic.ComponentFile(null, null, @"C:\Sys"));
+        Assert.Equal(@"C:\App\menu.dll", MenuDeskLogic.ComponentFile(@"""C:\App\menu.dll""", null));
+        Assert.Equal(@"C:\App\My Menu.dll", MenuDeskLogic.ComponentFile("mscoree.dll", "file:///C:/App/My%20Menu.dll"));
+        Assert.Equal(@"C:\App\menu.dll", MenuDeskLogic.ComponentFile(@"%SystemRoot%\System32\mscoree.dll", "file:///C:/App/menu.dll"));
+        Assert.Equal("", MenuDeskLogic.ComponentFile(null, null));
         Assert.True(MenuDeskLogic.IsBuiltIntoExplorer(@"C:\Windows\System32\SHELL32.dll"));
         Assert.False(MenuDeskLogic.IsBuiltIntoExplorer(@"C:\App\myshell32.dll"));
     }
@@ -234,18 +261,22 @@ public sealed class MenuDeskTests
     }
 
     [Theory]
-    [InlineData(false, false, "", null)]
-    [InlineData(false, true, "Shift", "Appears only when you hold Shift as you right-click.")]
-    [InlineData(true, false, "Missing", "The file behind this entry could not be found.")]
-    [InlineData(true, true, "Missing", "The file behind this entry could not be found.")]
-    public void Details_ExplainEveryLabelThatApplies(bool missing, bool shift, string flag, string? note)
+    [InlineData(false, "", null, false, "", null)]
+    [InlineData(false, "", null, true, "Shift", "Appears only when you hold Shift as you right-click.")]
+    [InlineData(true, @"C:\Gone\tool.exe", null, false, "Missing", "The file behind this entry could not be found.")]
+    [InlineData(true, "", null, true, "Missing", "What this entry runs is no longer installed.")]
+    [InlineData(false, "", "Q:", true, "No drive", "The file behind this entry is on drive Q:, which is not available right now.")]
+    public void Details_ExplainEveryLabelThatApplies(bool missing, string file, string? drive, bool shift, string flag, string? note)
     {
         var place = (MenuDeskLogic.ClassFor("Directory"), new MenuLocation { ShiftOnly = shift, IsOn = true });
-        var entry = new MenuEntry { Name = "Tool", Publisher = "Contoso", IsMissing = missing, Placements = MenuDeskLogic.Placements([place]) };
+        var entry = new MenuEntry
+        {
+            Name = "Tool", Publisher = "Contoso", IsMissing = missing, MissingFile = file, MissingDrive = drive, Placements = MenuDeskLogic.Placements([place]),
+        };
 
         Assert.Equal((flag, note, "Command from Contoso"), (entry.Flag, entry.FlagNote, entry.Origin));
         var details = MenuDeskLogic.Details(entry);
-        Assert.Equal((missing, shift), (details.Contains("could not be found"), details.Contains("hold Shift")));
+        Assert.Equal((note is not null, shift), (note is not null && details.Contains(note), details.Contains("hold Shift")));
     }
 
     [Theory]
@@ -681,9 +712,28 @@ public sealed class MenuDeskTests
     private sealed class RegistrySystem(Hives hives) : IMenuSystem
     {
         public int Notified;
+        public Action<MenuKeyCopy>? BeforeDelete, BeforeRestore;
+        public Action? BeforeWrite;
+        /// <summary>Reports success and does nothing, as Windows can when another tool protects a key.</summary>
+        public string Ignores = "";
         public MenuScan Scan() => hives.Scan();
         public MenuSwitchState? Read(MenuSwitch target) => hives.Registry.Read(target);
-        public void Write(MenuSwitch target, bool on, string name) => hives.Registry.Write(target, on, name);
+        public void Write(MenuSwitch target, bool on, string name)
+        {
+            BeforeWrite?.Invoke();
+            if (Ignores != nameof(Write)) hives.Registry.Write(target, on, name);
+        }
+        public MenuKeyCopy? Copy(bool forEveryone, string path) => hives.Registry.Copy(forEveryone, path);
+        public void Delete(MenuKeyCopy copy)
+        {
+            BeforeDelete?.Invoke(copy);
+            if (Ignores != nameof(Delete)) hives.Registry.Delete(copy);
+        }
+        public void Restore(MenuKeyCopy copy)
+        {
+            BeforeRestore?.Invoke(copy);
+            if (Ignores != nameof(Restore)) hives.Registry.Restore(copy);
+        }
         public void NotifyChanged() => Notified++;
         public DateTime? ExplorerStarted => null;
         public void RestartExplorer() => throw new InvalidOperationException("Unexpected restart.");
@@ -732,5 +782,699 @@ public sealed class MenuDeskTests
             Assert.Null(change.Error);
             Assert.False(change.RequiresRescan);
         }
+    }
+
+    // ------------------------------------------------------------------ what counts as missing
+
+    private const string Tool = @"C:\Missing\tool.exe";
+    private static readonly string Here = Environment.ProcessPath!;
+    private static string UnusedDrive => "DEFGHIJKLMNOPQRSTUVWXYZ".Select(c => $"{c}:").Last(d => !Environment.GetLogicalDrives().Contains(d + @"\"));
+
+    [Theory]
+    [InlineData("\"C:\\Missing\\tool.exe\" \"%1\"", true)]
+    [InlineData("C:\\Missing\\My tools\\tool.exe %1", true)]
+    [InlineData("rundll32.exe \"C:\\Missing\\tool.dll\",Run %1", true)]
+    [InlineData("\"{here}\" \"%1\"", false)]
+    // Each of these can still run something, or does not say where to look.
+    [InlineData("C:\\Missing\\My tools\\tool %1", false)]
+    [InlineData("\"%1\" %*", false)]
+    [InlineData("tool-from-another-folder.exe \"%1\"", false)]
+    [InlineData("%NoSuchVariable%\\tool.exe \"%1\"", false)]
+    [InlineData("C:\\Tools\\%NoSuchVariable%\\tool.exe \"%1\"", false)]
+    [InlineData("\"\\\\server\\share\\tool.exe\" \"%1\"", false)]
+    [InlineData("\"//./C:/Missing/tool.exe\" \"%1\"", false)]
+    [InlineData("cmd.exe /c \"C:\\Missing\\tool.bat\"", false)]
+    [InlineData("%SystemRoot%\\System32\\cmd /c C:\\Missing\\tool.bat", false)]
+    public void Missing_NeedsAFileThatIsCertainToBeGone(string command, bool missing)
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "*", "Tool", "Tool", command.Replace("{here}", Here));
+
+        var tool = hives.Find("Tool");
+
+        Assert.Equal((missing, missing ? "Missing" : ""), (tool.IsMissing, tool.Flag));
+        Assert.Equal(missing, tool.MissingFile.Length > 0);
+    }
+
+    // Without quotes, Windows tries each space as the end of the path. It also adds ".exe" to a name that has none.
+    [Theory]
+    [InlineData("{dir}\\Node.js tools\\app.exe \"%1\"", @"Node.js tools\app.exe", true)]
+    [InlineData("{dir}\\node run.js \"%1\"", "node.exe", true)]
+    [InlineData("{dir}\\tool.v2 --open \"%1\"", "tool.v2.exe", true)]
+    [InlineData("\"{dir}\\tool.v2\" --open \"%1\"", "tool.v2.exe", true)]
+    [InlineData("\"{dir}\\tool v2.exe\" --open \"%1\"", "tool.exe", false)]
+    [InlineData("rundll32.exe {dir}\\v2.0 beta\\menu.dll,Run \"%1\"", @"v2.0 beta\menu.dll", true)]
+    public void Missing_ReadsACommandLineInEveryWayThatWindowsDoes(string command, string program, bool runs)
+    {
+        using var hives = new Hives();
+        command = command.Replace("{dir}", hives.Folder);
+        Hives.Command(hives.Machine, "*", "Tool", "Tool", command);
+        Hives.Handler(hives.Machine, "*", "Vendor", Vendor);
+        Hives.Set(hives.Machine, $@"Software\Classes\CLSID\{Vendor}\LocalServer32", "", command);
+        var file = new FileInfo(Path.Combine(hives.Folder, program));
+        file.Directory!.Create();
+        file.Create().Dispose();
+
+        Assert.Equal([!runs, !runs], hives.Scan().Entries.Select(e => e.IsMissing));
+        file.Delete();
+        Assert.Equal([true, true], hives.Scan().Entries.Select(e => e.IsMissing));
+    }
+
+    [Theory]
+    [InlineData(true, @"%LOCALAPPDATA%\No such folder\tool.exe", false)] // Every user has a folder of their own there.
+    [InlineData(true, @"{local}\No such folder\tool.exe", true)]
+    [InlineData(false, @"%LOCALAPPDATA%\No such folder\tool.exe", true)]
+    [InlineData(true, @"%ProgramFiles%\No such folder\tool.exe", true)]
+    public void Missing_ConsidersTheFoldersOfOtherUsers(bool forEveryone, string file, bool missing)
+    {
+        using var hives = new Hives();
+        file = file.Replace("{local}", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        var hive = forEveryone ? hives.Machine : hives.User;
+        Hives.Command(hive, "*", "Tool", "Tool", $"\"{file}\" \"%1\"");
+        Hives.Handler(hive, "*", "Vendor", Vendor);
+        Hives.Set(hive, $@"Software\Classes\CLSID\{Vendor}\InprocServer32", "", file);
+
+        Assert.Equal([missing, missing], hives.Scan().Entries.Select(e => e.IsMissing));
+    }
+
+    [Fact]
+    public void Missing_IsNotCertainWhileADriveIsAway()
+    {
+        using var hives = new Hives();
+        var drive = UnusedDrive;
+        Hives.Command(hives.Machine, "*", "Tool", "Tool", $"\"{drive.ToLowerInvariant()}\\Tools\\tool.exe\" \"%1\"");
+        hives.Component(Vendor, "Vendor", $@"{drive}\Tools\menu.dll");
+        Hives.Handler(hives.Machine, "*", "Vendor", Vendor);
+
+        Assert.Equal([(false, drive, ""), (false, drive, "")], hives.Scan().Entries.Select(e => (e.IsMissing, e.MissingDrive, e.MissingFile)));
+
+        Hives.Set(hives.Machine, @"Software\Classes\*\shell\Tool\command", "DelegateExecute", Other);
+        hives.Component(Other, "Runner", Here);
+        Assert.Null(hives.Find("Tool").MissingDrive); // This runs without the drive.
+    }
+
+    [Fact]
+    public void Missing_IsNotCertainBehindALinkThatLeadsNowhere()
+    {
+        using var hives = new Hives();
+        var link = Path.Combine(hives.Folder, "link");
+        var target = Directory.CreateDirectory(Path.Combine(hives.Folder, "target"));
+        using (var cmd = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target.FullName}\"")
+            { CreateNoWindow = true, RedirectStandardOutput = true })!) cmd.WaitForExit();
+        Hives.Command(hives.Machine, "*", "Tool", "Tool", $"\"{link}\\Tools\\tool.exe\" \"%1\"");
+        hives.Component(Vendor, "Vendor", $@"{link}\menu.dll");
+        Hives.Handler(hives.Machine, "*", "Vendor", Vendor);
+
+        try
+        {
+            Assert.Equal([true, true], hives.Scan().Entries.Select(e => e.IsMissing));
+            target.Delete(); // As when the link leads to a drive that is away.
+            Assert.Equal([(false, ""), (false, "")], hives.Scan().Entries.Select(e => (e.IsMissing, e.Flag)));
+        }
+        finally { Directory.Delete(link); }
+    }
+
+    [Fact]
+    public void Missing_CountsEveryWayToRunACommand()
+    {
+        using var hives = new Hives();
+        hives.Component(Vendor, "Runner", Here);
+        hives.Component(Other, "Gone runner", @"C:\Missing\runner.dll");
+        void Verb(string name, string? command, string? value = null, string? data = null, string path = "")
+        {
+            if (command is not null) Hives.Command(hives.Machine, "*", name, name, command);
+            if (value is not null) Hives.Set(hives.Machine, $@"Software\Classes\*\shell\{name}{path}", value, data!);
+        }
+        Verb("Icon gone", $"\"{Here}\" \"%1\"", "Icon", Tool);
+        Verb("Only icon gone", null, "Icon", Tool);
+        Verb("Submenu", null, "SubCommands", "");
+        Verb("Submenu over a command", Tool, "SubCommands", "");
+        Verb("Submenu from elsewhere", Tool, "ExtendedSubCommandsKey", "Vendor.Menu");
+        Verb("Installed on demand", Tool, "command", "Windows Installer reference", @"\command");
+        Verb("Dropped on", Tool, "Clsid", Other, @"\DropTarget");
+        Hives.Command(hives.Machine, "Folder", "Dropped on", "Dropped on", Tool); // Gone here, but the same entry still works on files.
+        Verb("Run by component", Tool, "DelegateExecute", Vendor, @"\command");
+        Verb("Program and component gone", Tool, "DelegateExecute", Other, @"\command");
+        Verb("Component gone", null, "ExplorerCommandHandler", Other);
+        Verb("Never registered", null, "ExplorerCommandHandler", "{99999999-2222-3333-4444-555555555555}");
+
+        var missing = hives.Scan().Entries.Where(e => e.IsMissing).ToDictionary(e => e.Name, e => e.MissingFile);
+
+        Assert.Equal(["Component gone", "Never registered", "Program and component gone"], missing.Keys.Order());
+        Assert.Equal((@"C:\Missing\runner.dll", "", Tool),
+            (missing["Component gone"], missing["Never registered"], missing["Program and component gone"]));
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(@"C:\Missing\menu.dll", null, true)]
+    [InlineData(@"C:\Missing\menu.dll", @"C:\Missing\menu32.dll", true)]
+    [InlineData(null, @"C:\Missing\menu32.dll", true)]
+    [InlineData("{here}", null, false)]
+    [InlineData(@"C:\Missing\menu.dll", "{here}", false)]
+    [InlineData(null, @"%SystemRoot%\System32\no-such-extension.dll", false)] // 32-bit programs find another folder there.
+    [InlineData("", null, false)]
+    public void Missing_LooksAtBothRegistrationsOfAnExtension(string? file, string? file32, bool missing)
+    {
+        using var hives = new Hives();
+        Hives.Handler(hives.Machine, "*", "Vendor", Vendor);
+        foreach (var (path, value) in new[] { ("CLSID", file), (@"WOW6432Node\CLSID", file32) })
+            if (value is not null)
+                Hives.Set(hives.Machine, $@"Software\Classes\{path}\{Vendor}" + (value.Length > 0 ? @"\InprocServer32" : ""), "", value.Replace("{here}", Here));
+
+        Assert.Equal(missing, Assert.Single(hives.Scan().Entries).IsMissing);
+
+        Hives.Set(hives.Machine, $@"Software\Classes\PackagedCom\ClassIndex\{Vendor}", "", "An app package supplies it");
+        if (file is null && file32 is null) Assert.False(Assert.Single(hives.Scan().Entries).IsMissing);
+    }
+
+    [Theory]
+    [InlineData("InprocServer32", @"C:\Missing\menu.dll", "LocalServer32", "{here}", false)]
+    [InlineData("InprocServer32", "{here}", "LocalServer32", Tool, false)]
+    [InlineData("InprocServer32", @"C:\Missing\menu.dll", "LocalServer32", Tool, true)]
+    [InlineData("InprocServer32", "no-such-library.dll", null, null, false)] // Windows looks for it in more folders than PowerDesk does.
+    [InlineData("InprocServer32", "shell32.dll", null, null, false)]
+    public void Missing_CountsEveryWayToRunAComponent(string kind, string file, string? otherKind, string? otherFile, bool missing)
+    {
+        using var hives = new Hives();
+        Hives.Handler(hives.Machine, "*", "Vendor", Vendor);
+        foreach (var (name, value) in new[] { (kind, file), (otherKind, otherFile) })
+            if (name is not null) Hives.Set(hives.Machine, $@"Software\Classes\CLSID\{Vendor}\{name}", "", value!.Replace("{here}", Here));
+
+        var vendor = Assert.Single(hives.Scan().Entries);
+
+        Assert.Equal(missing, vendor.IsMissing);
+        if (file == "shell32.dll") Assert.Equal((Shell32, true), (vendor.Program, vendor.IsWindows));
+        // Windows Installer can fetch the file again when the component is used.
+        Hives.Set(hives.Machine, $@"Software\Classes\CLSID\{Vendor}\{kind}", kind, new[] { "Windows Installer reference" });
+        Assert.False(Assert.Single(hives.Scan().Entries).IsMissing);
+    }
+
+    [Fact]
+    public void Missing_IsNeverGuessedFromAComponentThatCannotBeRead()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "*", "Tool", "Tool", Tool);
+        Hives.Set(hives.Machine, @"Software\Classes\*\shell\Tool\command", "DelegateExecute", Vendor);
+        Hives.Set(hives.Machine, @"Software\Classes\WOW6432Node\CLSID", "", "");
+        Assert.True(hives.Find("Tool").IsMissing);
+        Hives.Unreadable(hives.Machine, $@"Software\Classes\WOW6432Node\CLSID\{Vendor}");
+
+        var tool = hives.Find("Tool");
+
+        Assert.Equal((false, "Files"), (tool.IsMissing, tool.PlacesLabel));
+    }
+
+    [Fact]
+    public void Missing_IsNeverGuessedFromAFolderThatCannotBeRead()
+    {
+        using var hives = new Hives();
+        var folder = Directory.CreateDirectory(Path.Combine(hives.Folder, "Private"));
+        var file = new FileInfo(Path.Combine(folder.FullName, "tool.exe"));
+        file.Create().Dispose();
+        Hives.Command(hives.Machine, "*", "Tool", "Tool", $"\"{file.FullName}\" \"%1\"");
+        var deny = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.Read, AccessControlType.Deny);
+        try
+        {
+            Deny(true);
+            Assert.False(File.Exists(file.FullName)); // Which is why the scan has to ask Windows for the reason.
+            Assert.False(hives.Find("Tool").IsMissing);
+        }
+        finally { Deny(false); }
+
+        file.Delete();
+        Assert.True(hives.Find("Tool").IsMissing);
+
+        void Deny(bool on)
+        {
+            var (fileRules, folderRules) = (file.GetAccessControl(), folder.GetAccessControl());
+            foreach (var rules in new FileSystemSecurity[] { fileRules, folderRules })
+                if (on) rules.AddAccessRule(deny);
+                else rules.RemoveAccessRule(deny);
+            file.SetAccessControl(fileRules);
+            folder.SetAccessControl(folderRules);
+        }
+    }
+
+    // ------------------------------------------------------------------ deleting
+
+    private static MenuChange Delete(MenuController controller, params MenuEntry[] entries)
+    {
+        var change = new MenuChange();
+        controller.Delete(controller.Prepare(entries, change), change);
+        return change;
+    }
+
+    private static MenuChange PutBack(MenuController controller, MenuChange deletion) =>
+        controller.PutBack(deletion.Keys, deletion.Changed.Select(s => new MenuRequest(s, "Entry")));
+
+    private static string Entry(string name) => $@"Software\Classes\Directory\shell\{name}";
+
+    [Fact]
+    public void Delete_CanBeUndoneDownToTheLastByte()
+    {
+        using var hives = new Hives();
+        foreach (var hive in new[] { hives.User, hives.Machine })
+        {
+            Hives.Command(hive, "Directory", "Tool", "&Tool", Tool);
+            Hives.Command(hive, "Directory", "Neighbour", "Neighbour");
+            using (var key = hive.OpenSubKey(Entry("Tool"), writable: true)!)
+            {
+                key.SetValue("Icon", @"%ProgramFiles%\Tool\tool.exe", RegistryValueKind.ExpandString);
+                key.SetValue("Position", 7, RegistryValueKind.DWord);
+                key.SetValue("Big", long.MaxValue, RegistryValueKind.QWord);
+                key.SetValue("Several", new[] { "one", "", "three" }, RegistryValueKind.MultiString);
+                key.SetValue("NoDefault\n odd name", Array.Empty<byte>(), RegistryValueKind.Binary);
+            }
+            // Installers write these too, and .NET reads or writes each of them differently.
+            Hives.SetRaw(hive, Entry("Tool"), "Unterminated", 1, 0x41, 0x00, 0x42, 0x00);
+            Hives.SetRaw(hive, Entry("Tool"), "Half a character", 1, 0x41, 0x00, 0x42);
+            Hives.SetRaw(hive, Entry("Tool"), "Ends twice", 1, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00);
+            Hives.SetRaw(hive, Entry("Tool"), "Short number", 4, 0x01);
+            Hives.SetRaw(hive, Entry("Tool"), "Empty text", 2);
+            Hives.SetRaw(hive, Entry("Tool"), "No type", 0, 0x01, 0x02);
+            Hives.SetRaw(hive, Entry("Tool"), "Own type", 0x1234, 0x03);
+            Hives.Set(hive, Entry("Tool") + @"\shell\Nested\command", "", "tool.exe /nested");
+            hive.CreateSubKey(Entry("Tool") + @"\Empty").Dispose();
+        }
+        var (user, machine) = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var system = new RegistrySystem(hives);
+        var controller = new MenuController(new NullLogger(), system);
+
+        var deletion = Delete(controller, hives.Find("Tool"));
+
+        Assert.Equal((null, 2, 1), (deletion.Error, deletion.Keys.Count, system.Notified));
+        Assert.All(new[] { hives.User, hives.Machine }, hive =>
+            Assert.Equal((false, true), (Hives.Exists(hive, Entry("Tool")), Hives.Exists(hive, Entry(@"Neighbour\command")))));
+        Assert.DoesNotContain(hives.Scan().Entries, e => e.Name == "Tool");
+
+        Assert.Equal((null, 2), (PutBack(controller, deletion).Error, deletion.Keys.Count));
+        Assert.Equal(user, Hives.Dump(hives.User));
+        Assert.Equal(machine, Hives.Dump(hives.Machine));
+    }
+
+    [Fact]
+    public void Delete_CoversEveryPlaceWithItsMarksAndNothingElse()
+    {
+        using var hives = new Hives();
+        var clean = Hives.Dump(hives.User);
+        foreach (var cls in new[] { "Directory", @"Directory\Background", "App.File" }) Hives.Command(hives.Machine, cls, "Tool", "Tool", Tool);
+        Hives.Command(hives.User, "Drive", "Tool", "Tool", Tool);
+        hives.Component(Vendor, "Vendor", @"C:\Missing\vendor.dll");
+        Hives.Handler(hives.Machine, "*", "Vendor", Vendor);
+        Hives.Handler(hives.Machine, "Folder", "Vendor", Vendor);
+        hives.Sources = new() { FileTypes = () => new Dictionary<string, IReadOnlyList<string>> { ["App.File"] = [".app"] } };
+        hives.Registry.Write(Command("Directory", "Tool"), on: false, "Tool");
+        hives.Registry.Write(Command("App.File", "Tool"), on: false, "Tool");
+        hives.Registry.Write(Handler("Folder", "Vendor"), on: false, "Vendor");
+        var (user, machine) = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var order = new List<bool>();
+        var system = new RegistrySystem(hives) { BeforeDelete = key => order.Add(key.ForEveryone), BeforeRestore = key => order.Add(key.ForEveryone) };
+        var controller = new MenuController(new NullLogger(), system);
+        Assert.All(hives.Scan().Entries, e => Assert.True(e.IsMissing && e.ForEveryone && e.KeepReason is null));
+
+        var deletion = Delete(controller, hives.Find("Vendor"));
+        Assert.Equal([true, true, false], order); // As long as the entry is there, so is the mark that hides it.
+        Assert.Null(PutBack(controller, deletion).Error);
+        Assert.Equal([true, true, false, false, true, true], order);
+
+        deletion = Delete(controller, hives.Scan().Entries.ToArray());
+
+        Assert.Equal((null, 9), (deletion.Error, deletion.Keys.Count));
+        Assert.Empty(hives.Scan().Entries);
+        Assert.Equal(clean, Hives.Dump(hives.User));
+        Assert.True(Hives.Exists(hives.Machine, $@"Software\Classes\CLSID\{Vendor}")); // Other features can use it.
+
+        Assert.Null(PutBack(controller, deletion).Error);
+        Assert.Equal(user, Hives.Dump(hives.User));
+        Assert.Equal(machine, Hives.Dump(hives.Machine));
+    }
+
+    [Fact]
+    public void Delete_LeavesWhatTheUsersOwnCommandReplaced()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "Directory", "Tool", "Tool", $"\"{Here}\" \"%1\"");
+        Hives.Command(hives.User, "Directory", "Tool", "Tool", Tool);
+        var machine = Hives.Dump(hives.Machine);
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var mine = hives.Find("Tool");
+        Assert.Equal((true, false, @"HKCU\Software\Classes\Directory\shell\Tool"), (mine.IsMissing, mine.ForEveryone, mine.RegistryPaths));
+
+        Assert.Null(Delete(controller, mine).Error);
+
+        Assert.Equal(machine, Hives.Dump(hives.Machine));
+        Assert.Equal((false, true), (hives.Find("Tool").IsMissing, hives.Find("Tool").ForEveryone)); // It shows again, as in Explorer.
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Delete_TakesPowerDesksBlockAndLeavesAnotherTools(bool ours)
+    {
+        using var hives = new Hives();
+        hives.Component(Vendor, "Vendor", @"C:\Missing\vendor.dll");
+        Hives.Handler(hives.Machine, "*", Vendor, ""); // Explorer goes by the key name, so only the block list can hide it.
+        if (ours) hives.Registry.Write(Component(Vendor), on: false, "Vendor");
+        else Hives.Set(hives.User, Blocked, Vendor, "Blocked by hand");
+        var (user, machine) = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var system = new RegistrySystem(hives) { BeforeWrite = () => throw new UnauthorizedAccessException("Secret detail") };
+        var controller = new MenuController(new NullLogger(), system);
+        if (ours)
+        {
+            var refused = Delete(controller, hives.Find("Vendor")); // Its key was already gone when the block turned out to stay.
+            Assert.Equal((MenuController.Kept, true), (refused.Error, refused.IsEmpty));
+            Assert.Equal((user, machine), (Hives.Dump(hives.User), Hives.Dump(hives.Machine)));
+        }
+        system.BeforeWrite = null;
+
+        var deletion = Delete(controller, hives.Find("Vendor"));
+
+        Assert.Equal((null, 1, ours ? 1 : 0), (deletion.Error, deletion.Keys.Count, deletion.Changed.Count));
+        Assert.Empty(hives.Scan().Entries); // A block left behind would be listed as no longer installed.
+        Assert.Equal(!ours, hives.Registry.BlockedForUser().ContainsKey(Vendor));
+
+        Assert.Null(PutBack(controller, deletion).Error);
+        Assert.Equal(user, Hives.Dump(hives.User));
+        Assert.Equal(machine, Hives.Dump(hives.Machine));
+    }
+
+    [Fact]
+    public void Delete_ClearsWhatAnUninstalledAppLeftBehind()
+    {
+        using var hives = new Hives();
+        var clean = Hives.Dump(hives.User);
+        Hives.Command(hives.Machine, "*", "Old", "Old");
+        Hives.Handler(hives.Machine, "*", "Older", Vendor);
+        hives.Registry.Write(Command("*", "Old"), on: false, "Old");
+        hives.Registry.Write(Handler("*", "Older"), on: false, "Older");
+        hives.Registry.Write(Component(Other), on: false, "Oldest");
+        using (var classes = hives.Machine.OpenSubKey(@"Software\Classes", writable: true)!) classes.DeleteSubKeyTree("*");
+        var before = Hives.Dump(hives.User);
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var entries = hives.Scan().Entries;
+        Assert.Equal(["Old", "Older", "Oldest"], entries.Select(e => e.Name).Order());
+        Assert.All(entries, e => Assert.Equal((true, "", false), (e.IsMissing, e.MissingFile, e.ForEveryone)));
+
+        var deletion = Delete(controller, entries.ToArray());
+
+        Assert.Equal((null, clean), (deletion.Error, Hives.Dump(hives.User)));
+        Assert.Null(PutBack(controller, deletion).Error);
+        Assert.Equal(before, Hives.Dump(hives.User));
+    }
+
+    [Fact]
+    public void Delete_KeepsWindowsAppsAndCommandsThatOpenFiles()
+    {
+        using var hives = new Hives();
+        hives.Component(Vendor, "Named part", Shell32);
+        Hives.Handler(hives.Machine, "*", "Named", Vendor);
+        Hives.Handler(hives.User, "*", "Sender", Other); // The package registers it as well.
+        hives.Sources = new()
+        {
+            FileTypes = () => new Dictionary<string, IReadOnlyList<string>> { ["App.File"] = [".app"], ["Gone.File"] = [".gone"] },
+            Apps = () => ([new(Other, "*", "Send") { App = "Sender", PackageName = "Sender" }], true),
+        };
+        Hives.Command(hives.Machine, "App.File", "open", "Open", $"\"{Here}\" \"%1\"");
+        Hives.Command(hives.Machine, "Gone.File", "open", "Open", Tool);
+        foreach (var cls in new[] { "App.File", "Gone.File" }) hives.Registry.Write(Command(cls, "open"), on: false, "Open");
+        var before = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+
+        var kept = hives.Scan().Entries.Where(e => e.KeepReason is not null).ToList();
+
+        Assert.Equal(["it belongs to an app package", "it comes with Windows", "other apps use it to open files"], kept.Select(e => e.KeepReason).Order());
+        Assert.All(kept, e => Assert.False(e.IsMissing));
+        Assert.True(hives.Scan().Entries.Except(kept).Single(e => e.MissingFile == Tool).IsMissing); // Nothing opens these any more.
+        var change = Delete(controller, [.. kept]); // The page never asks for this, but nothing may depend on that.
+        Assert.Equal(($"{kept[0].Name}: {MenuController.Stale}", true), (change.Error, change.IsEmpty));
+        Assert.Equal(before, (Hives.Dump(hives.User), Hives.Dump(hives.Machine)));
+    }
+
+    [Fact]
+    public void Delete_KeepsAnExtensionOfWindowsThatTheUserAddedToMorePlaces()
+    {
+        using var hives = new Hives();
+        hives.Component(Vendor, "Part of Windows", Shell32);
+        hives.Component(Other, "Added by hand", Shell32);
+        Hives.Handler(hives.Machine, "Folder", "Part", Vendor);
+        foreach (var clsid in new[] { Vendor, Other }) Hives.Handler(hives.User, "*", clsid, "");
+
+        var (part, added) = (hives.Find("Part of Windows"), hives.Find("Added by hand"));
+
+        Assert.Equal((false, "it comes with Windows"), (part.IsWindows, part.KeepReason));
+        Assert.Equal((false, null), (added.IsWindows, added.KeepReason));
+    }
+
+    [Fact]
+    public void Delete_KeepsWhatAnAppPackageRegistered()
+    {
+        using var hives = new Hives();
+        hives.Sources = new()
+        {
+            FileTypes = () => new Dictionary<string, IReadOnlyList<string>> { ["AppXTest"] = [".app"] },
+            Apps = () => ([], false), // So nothing but the registry tells that these are apps.
+        };
+        Hives.Command(hives.User, "AppXTest", "open", "Open", Tool);
+        Hives.Command(hives.User, "AppXTest", "edit", "Edit", Tool);
+        Hives.Set(hives.User, @"Software\Classes\AppXTest\shell\edit", "PackageId", "Contoso_1.0");
+        Hives.Handler(hives.Machine, "*", "Listed", Vendor);
+        hives.Registry.Write(Component(Other), on: false, "Blocked");
+        foreach (var clsid in new[] { Vendor, Other })
+        {
+            Hives.Set(hives.Machine, $@"Software\Classes\PackagedCom\ClassIndex\{clsid}", "", "");
+            foreach (var classes in new[] { "", @"WOW6432Node\" }) // An older version left these. Windows uses the package instead.
+                Hives.Set(hives.Machine, $@"Software\Classes\{classes}CLSID\{clsid}\InprocServer32", "", @"C:\Missing\older-version.dll");
+        }
+
+        var entries = hives.Scan().Entries.OrderBy(e => e.Name).ToList();
+
+        Assert.Equal(["Blocked", "Edit", "Listed"], entries.Select(e => e.Name));
+        Assert.All(entries, e => Assert.Equal((false, "it belongs to an app package"), (e.IsMissing, e.KeepReason)));
+        Assert.Equal((MenuEntryKind.App, "Unknown", true), (entries[0].Kind, entries[0].PlacesLabel, entries[0].IsOurs));
+    }
+
+    [Fact]
+    public void Delete_BelievesOnlyWhatItReadsBack()
+    {
+        using var hives = new Hives();
+        hives.Component(Vendor, "Vendor", @"C:\Missing\vendor.dll");
+        Hives.Handler(hives.Machine, "*", Vendor, "");
+        hives.Registry.Write(Component(Vendor), on: false, "Vendor");
+        var before = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var system = new RegistrySystem(hives);
+        var controller = new MenuController(new NullLogger(), system);
+
+        foreach (var ignored in new[] { nameof(system.Delete), nameof(system.Write) }) // The key, then the block.
+        {
+            system.Ignores = ignored;
+            var refused = Delete(controller, hives.Find("Vendor"));
+            Assert.Equal((ignored, MenuController.Unverified, true), (ignored, refused.Error, refused.IsEmpty));
+            Assert.Equal(before, (Hives.Dump(hives.User), Hives.Dump(hives.Machine)));
+        }
+
+        system.Ignores = "";
+        var deletion = Delete(controller, hives.Find("Vendor"));
+        Assert.Null(deletion.Error);
+        system.Ignores = nameof(system.Restore);
+        var change = PutBack(controller, deletion);
+        Assert.Equal((MenuController.Unverified, 0), (change.Error, change.Keys.Count));
+    }
+
+    [Theory]
+    [InlineData("the app is back")]
+    [InlineData("another command")]
+    [InlineData("another place")]
+    [InlineData("for every user now")]
+    [InlineData("gone")]
+    [InlineData("changed while asking")]
+    [InlineData("added while asking")]
+    public void Delete_RefusesAnEntryThatIsNoLongerWhatTheListShows(string what)
+    {
+        using var hives = new Hives();
+        var program = Path.Combine(hives.Folder, "tool.exe");
+        Hives.Command(hives.User, "Directory", "Tool", "Tool", $"\"{program}\" \"%1\"");
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var listed = hives.Find("Tool");
+        Assert.True(listed.IsMissing);
+        if (what == "the app is back") File.Create(program).Dispose();
+        if (what == "another command") Hives.Set(hives.User, Entry(@"Tool\command"), "", $"\"{program}\" --new \"%1\"");
+        if (what == "another place") Hives.Command(hives.User, "Drive", "Tool", "Tool", $"\"{program}\" \"%1\"");
+        if (what == "for every user now") Hives.Command(hives.Machine, "Directory", "Tool", "Tool", $"\"{program}\" \"%1\"");
+        if (what == "gone") hives.User.DeleteSubKeyTree(Entry("Tool"));
+
+        var change = new MenuChange();
+        var removals = controller.Prepare([listed], change);
+        if (what == "changed while asking") Hives.Set(hives.User, Entry("Tool"), "Icon", "new.ico");
+        if (what == "added while asking") hives.User.CreateSubKey(Entry(@"Tool\DropTarget")).Dispose();
+        var before = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var deleted = controller.Delete(removals, change);
+
+        Assert.Equal((MenuController.Stale, true, true, 0), (change.Error, change.IsEmpty, change.RequiresRescan, deleted.Count));
+        Assert.Equal(before, (Hives.Dump(hives.User), Hives.Dump(hives.Machine)));
+    }
+
+    [Fact]
+    public void Delete_RecognizesAnEntryWhosePathIsNowSpelledDifferently()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.User, "Directory", "First", "First", Tool.ToUpperInvariant());
+        Hives.Command(hives.User, "Directory", "Second", "Second", Tool);
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var listed = hives.Find("Second");
+
+        Assert.Null(Delete(controller, hives.Find("First")).Error);
+
+        // A scan shows a path the way the first command spells it, and that command is gone now.
+        Assert.Equal((Tool.ToUpperInvariant(), Tool), (listed.Program, hives.Find("Second").Program));
+        Assert.Equal(listed.Id, hives.Find("Second").Id);
+        Assert.Null(Delete(controller, listed).Error);
+        Assert.Empty(hives.Scan().Entries);
+    }
+
+    [Fact]
+    public void Delete_WorksRightAfterASwitchThatTheListAlreadyShows()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "Directory", "Tool", "Tool", Tool);
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var listed = hives.Find("Tool"); // Turning it off adds a key of the user's that this row knows nothing about.
+        Assert.Null(controller.Set([new(Command("Directory", "Tool"), "Tool", true, listed.Locations.Single().Target)], on: false).Error);
+        var user = Hives.Dump(hives.User);
+
+        var deletion = Delete(controller, listed);
+
+        Assert.Equal((null, 2), (deletion.Error, deletion.Keys.Count));
+        Assert.Empty(hives.Scan().Entries);
+        Assert.Null(PutBack(controller, deletion).Error);
+        Assert.Equal(user, Hives.Dump(hives.User));
+    }
+
+    [Fact]
+    public void Delete_PutsAnEntryBackWhenWindowsRefusesPartOfIt()
+    {
+        using var hives = new Hives();
+        foreach (var cls in new[] { "Directory", "Drive", "Folder" }) Hives.Command(hives.Machine, cls, "Tool", "Tool", Tool);
+        Hives.Command(hives.User, "*", "Easy", "Easy", Tool);
+        hives.Registry.Write(Command("Directory", "Tool"), on: false, "Tool");
+        var machine = Hives.Dump(hives.Machine);
+        var system = new RegistrySystem(hives)
+        {
+            BeforeDelete = key => { if (key.Path == @"Folder\shell\Tool") throw new UnauthorizedAccessException("Secret detail"); },
+        };
+        var controller = new MenuController(new NullLogger(), system);
+
+        var change = Delete(controller, hives.Find("Tool"), hives.Find("Easy"));
+
+        Assert.Equal($"Tool: {MenuController.Kept}", change.Error);
+        Assert.Equal([@"*\shell\Easy"], change.Keys.Select(k => k.Path)); // The other entry does not have to wait for this one.
+        Assert.Equal(machine, Hives.Dump(hives.Machine));
+        Assert.Equal(("Partly on", 1), (hives.Find("Tool").StatusLabel, hives.Scan().Entries.Count));
+
+        // If even that fails, undo still has the copy.
+        system.BeforeRestore = _ => throw new IOException("Unavailable");
+        change = new MenuChange();
+        var deleted = controller.Delete(controller.Prepare([hives.Find("Tool")], change), change);
+        Assert.Equal((MenuController.Broken, "Tool"), (change.Error, deleted.Single().Name));
+        var gone = new[] { "Directory", "Drive", "Folder" }.Select(cls => $@"{cls}\shell\Tool").Where(path => hives.Registry.Copy(true, path) is null);
+        Assert.NotEmpty(change.Keys);
+        Assert.Equal(gone.Order(), change.Keys.Select(k => k.Path).Order());
+        system.BeforeRestore = null;
+        Assert.Null(PutBack(controller, change).Error);
+        Assert.Equal(machine, Hives.Dump(hives.Machine));
+        Assert.Equal("Partly on", hives.Find("Tool").StatusLabel);
+    }
+
+    [Fact]
+    public void Delete_StopsWhenPartOfTheEntryCannotBeCopied()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.User, "Directory", "Tool", "Tool", Tool);
+        Hives.Unreadable(hives.User, Entry(@"Tool\Private"));
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+
+        var change = Delete(controller, hives.Find("Tool"));
+
+        Assert.Equal((true, true), (change.IsEmpty, change.Error?.Contains("still there")));
+        Assert.True(hives.Find("Tool").IsMissing);
+    }
+
+    [Fact]
+    public void PutBack_NeverOverwritesANewerRegistration()
+    {
+        using var hives = new Hives();
+        foreach (var name in new[] { "Same", "Part", "Newer" }) Hives.Command(hives.Machine, "Directory", name, name, Tool);
+        hives.Registry.Write(Command("Directory", "Newer"), on: false, "Newer");
+        var (user, machine) = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var deletion = Delete(controller, [.. hives.Scan().Entries]);
+        Assert.Equal(4, deletion.Keys.Count);
+
+        Hives.Command(hives.Machine, "Directory", "Same", "Same", Tool);
+        Hives.Set(hives.Machine, Entry("Part"), "", "Part"); // As if the last attempt had stopped halfway.
+        Hives.Command(hives.Machine, "Directory", "Newer", "Newer", @"C:\Missing\version 2.exe");
+        var change = PutBack(controller, deletion);
+
+        Assert.Equal((null, 3, true), (change.Error, change.Keys.Count, change.KeptNewer));
+        Assert.Equal(user, Hives.Dump(hives.User)); // It was off before, so the new version starts out off as well.
+        Assert.Equal(@"C:\Missing\version 2.exe", hives.Registry.ReadCommand("Directory", "Newer")!.CommandLine);
+        hives.Machine.DeleteSubKeyTree(Entry("Newer"));
+        Assert.False(PutBack(controller, deletion).KeptNewer);
+        Assert.Equal(machine, Hives.Dump(hives.Machine));
+    }
+
+    [Fact]
+    public void PutBack_DoesNotCoverAnAppThatIsBackForEveryUser()
+    {
+        using var hives = new Hives();
+        foreach (var name in new[] { "Alone", "Over another" }) Hives.Command(hives.User, "Directory", name, name, Tool);
+        Hives.Command(hives.Machine, "Directory", "Over another", "Over another", $"\"{Here}\" \"%1\"");
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var deletion = Delete(controller, [.. hives.Scan().Entries]);
+        Assert.Equal((null, 2), (deletion.Error, deletion.Keys.Count));
+        Hives.Command(hives.Machine, "Directory", "Alone", "Alone", $"\"{Here}\" \"%1\"");
+
+        var change = PutBack(controller, deletion);
+
+        // The user's old command would win over the new one, which works. The other one replaced a command from the start.
+        Assert.Equal((null, true, Entry("Over another")), (change.Error, change.KeptNewer, @"Software\Classes\" + change.Keys.Single().Path));
+        Assert.Equal((false, true), (hives.Find("Alone").IsMissing, hives.Find("Over another").IsMissing));
+        hives.Machine.DeleteSubKeyTree(Entry("Alone"));
+        Assert.Equal((false, 2), (PutBack(controller, deletion).KeptNewer, hives.Scan().Entries.Count(e => e.IsMissing)));
+    }
+
+    [Theory]
+    [InlineData(@"Directory\shell\Tool", true)]
+    [InlineData(@"*\SHELL\Tool", true)]
+    [InlineData(@"SystemFileAssociations\.png\shell\Tool", true)]
+    [InlineData(@"Directory\Background\shellex\ContextMenuHandlers\Tool", true)]
+    [InlineData(@"Directory\shell", false)]
+    [InlineData(@"Directory\shell\", false)]
+    [InlineData(@"Directory\shell\\", false)]
+    [InlineData(@"Directory\shell\Tool\command", false)]
+    [InlineData(@"\shell\Tool", false)]
+    [InlineData(@"shell\Tool", false)]
+    [InlineData(@"Directory\shellex\ContextMenuHandlers", false)]
+    [InlineData(@"Directory\shellex\PropertySheetHandlers\Tool", false)]
+    [InlineData("Directory", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Delete_AcceptsOnlyTheKeyOfOneEntry(string? path, bool valid)
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "Directory", "Tool", "Tool");
+        Hives.Command(hives.User, "Directory", "Tool", "Tool");
+        var before = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+
+        Assert.Equal(valid, MenuRegistry.IsEntryPath(path));
+        if (valid) return;
+        foreach (var forEveryone in new[] { true, false })
+        {
+            var copy = new MenuKeyCopy(forEveryone, path!, [new("", [])]);
+            Assert.Throws<ArgumentException>(() => hives.Registry.Copy(forEveryone, path!));
+            Assert.Throws<ArgumentException>(() => hives.Registry.Delete(copy));
+            Assert.Throws<ArgumentException>(() => hives.Registry.Restore(copy));
+        }
+        Assert.Equal(before, (Hives.Dump(hives.User), Hives.Dump(hives.Machine)));
     }
 }

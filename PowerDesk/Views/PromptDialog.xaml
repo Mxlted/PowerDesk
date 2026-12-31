@@ -3,23 +3,23 @@
                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                      xmlns:shared="clr-namespace:PowerDesk.Shared"
                      AutomationProperties.HelpText="{Binding Text, ElementName=PromptMessage}">
+    <!-- The focus stays on the buttons. These keys scroll a long text from any of them. -->
+    <shared:DialogWindow.InputBindings>
+        <KeyBinding Key="Up"       Command="ScrollBar.LineUpCommand"         CommandTarget="{Binding ElementName=PromptScroller}"/>
+        <KeyBinding Key="Down"     Command="ScrollBar.LineDownCommand"       CommandTarget="{Binding ElementName=PromptScroller}"/>
+        <KeyBinding Key="PageUp"   Command="ScrollBar.PageUpCommand"         CommandTarget="{Binding ElementName=PromptScroller}"/>
+        <KeyBinding Key="PageDown" Command="ScrollBar.PageDownCommand"       CommandTarget="{Binding ElementName=PromptScroller}"/>
+        <KeyBinding Key="Home"     Command="ScrollBar.ScrollToTopCommand"    CommandTarget="{Binding ElementName=PromptScroller}"/>
+        <KeyBinding Key="End"      Command="ScrollBar.ScrollToBottomCommand" CommandTarget="{Binding ElementName=PromptScroller}"/>
+    </shared:DialogWindow.InputBindings>
     <StackPanel>
-        <ScrollViewer MaxHeight="310" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <ScrollViewer.Style>
-                <Style TargetType="ScrollViewer">
-                    <Setter Property="Focusable" Value="False"/>
-                    <Style.Triggers>
-                        <Trigger Property="ComputedVerticalScrollBarVisibility" Value="Visible">
-                            <Setter Property="Focusable" Value="True"/>
-                        </Trigger>
-                    </Style.Triggers>
-                </Style>
-            </ScrollViewer.Style>
+        <ScrollViewer x:Name="PromptScroller" MaxHeight="310" Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <TextBlock x:Name="PromptMessage" Style="{DynamicResource TextBody}" Margin="0,0,10,0"
                        LineHeight="21" Foreground="{DynamicResource TextSecondaryBrush}"/>
         </ScrollViewer>
         <StackPanel Style="{DynamicResource DialogActions}">
             <Button x:Name="CancelAction" Content="Cancel" MinWidth="90" IsCancel="True" Margin="0,0,8,0"/>
+            <Button x:Name="AlternativeAction" MinWidth="90" Margin="0,0,8,0" Click="Alternative_Click"/>
             <Button x:Name="AcceptAction" MinWidth="90" Style="{DynamicResource PrimaryButton}" Click="Accept_Click"/>
         </StackPanel>
     </StackPanel>

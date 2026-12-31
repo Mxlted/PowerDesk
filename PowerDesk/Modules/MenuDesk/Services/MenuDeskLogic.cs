@@ -222,17 +222,36 @@ internal static partial class MenuDeskLogic
     }
 
     /// <summary>
-    /// The file behind a component. .NET Framework extensions register the runtime and name their own file in CodeBase.
-    /// A bare file name is found in the system folder.
+    /// The file behind a component, as registered. .NET Framework extensions register the runtime and name their own file in CodeBase.
     /// </summary>
-    public static string ComponentFile(string? server, string? codeBase, string systemFolder)
+    public static string ComponentFile(string? library, string? codeBase)
     {
-        var path = Environment.ExpandEnvironmentVariables(server ?? string.Empty).Trim().Trim('"');
-        if (FileName(path).Equals("mscoree.dll", StringComparison.OrdinalIgnoreCase) &&
-            Uri.TryCreate(codeBase, UriKind.Absolute, out var uri) && uri.IsFile)
-            return uri.LocalPath;
-        return path.Length > 0 && path.IndexOfAny(['\\', '/']) < 0 ? Path.Combine(systemFolder, path) : path;
+        var path = (library ?? string.Empty).Trim().Trim('"');
+        return FileName(path).Equals("mscoree.dll", StringComparison.OrdinalIgnoreCase) &&
+            Uri.TryCreate(codeBase, UriKind.Absolute, out var uri) && uri.IsFile ? uri.LocalPath : path;
     }
+
+    /// <summary>
+    /// What else a command line can mean when the file it seems to name is not there. Without quotes, any space can end the path
+    /// or be part of it, and ".exe" can be left out. Windows tries these too.
+    /// </summary>
+    public static IEnumerable<string> OtherPaths(string line, string path)
+    {
+        line = Environment.ExpandEnvironmentVariables(line);
+        var start = line.IndexOf(path, StringComparison.OrdinalIgnoreCase);
+        if (start < 0) return [];
+        var text = line[start..].Split('"')[0];
+        var quoted = start > 0 && line[start - 1] == '"';
+        return Enumerable.Range(1, text.Length).Where(end => end == text.Length || !quoted && text[end] is ' ' or '\t' or ',')
+            .SelectMany(end => new[] { text[..end], text[..end] + ".exe" });
+    }
+
+    /// <summary>
+    /// Whether a path is complete enough to look for its file. Windows finds a name without a folder in more places than
+    /// PowerDesk looks in, and a path without an extension can be one that was cut off at a space.
+    /// </summary>
+    public static bool NamesOneFile(string path) =>
+        Path.IsPathFullyQualified(path) && path[1] == ':' && Path.HasExtension(path) && !path.Contains('%');
 
     /// <summary>Explorer loads the extensions in its own libraries without checking the block list.</summary>
     public static bool IsBuiltIntoExplorer(string file) => FileName(file).ToLowerInvariant() is "shell32.dll" or "windows.storage.dll";

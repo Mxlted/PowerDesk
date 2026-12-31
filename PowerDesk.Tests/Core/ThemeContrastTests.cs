@@ -1,6 +1,9 @@
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using PowerDesk.Core.Models;
+using PowerDesk.Core.Services;
 using Button = System.Windows.Controls.Button;
 using ComboBox = System.Windows.Controls.ComboBox;
 using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
@@ -135,6 +138,7 @@ public sealed class ThemeContrastTests
                 Assert.Equal(action is null ? Visibility.Collapsed : Visibility.Visible, cancel.Visibility);
                 Assert.True(action is null ? accept.IsCancel : cancel.IsCancel);
                 Assert.Equal(action ?? "OK", accept.Content);
+                Assert.Equal(Visibility.Collapsed, dialog.AlternativeAction.Visibility);
                 foreach (var theme in Enum.GetValues<AppTheme>())
                 {
                     dialog.Resources.MergedDictionaries[0] = Load($"Themes/{theme}");
@@ -144,6 +148,110 @@ public sealed class ThemeContrastTests
             finally { dialog.Close(); }
             return Task.CompletedTask;
         }, timeoutSeconds: 10);
+
+    [Fact]
+    public Task MenuDividers_FollowTheTheme() => WpfTest.RunAsync(() =>
+    {
+        var panel = new System.Windows.Controls.StackPanel();
+        var dictionaries = panel.Resources.MergedDictionaries;
+        dictionaries.Add(Load("Themes/Dark"));
+        dictionaries.Add(Load("Styles"));
+        var divider = new System.Windows.Controls.Separator();
+        panel.Children.Add(new System.Windows.Controls.Menu { Items = { divider } });
+
+        foreach (var theme in Enum.GetValues<AppTheme>())
+        {
+            dictionaries[0] = Load($"Themes/{theme}");
+            panel.Measure(new System.Windows.Size(300, 200));
+            panel.Arrange(new Rect(0, 0, 300, 200));
+            // A menu replaces the style that every other Separator gets.
+            var line = Assert.IsType<System.Windows.Controls.Border>(VisualTreeHelper.GetChild(divider, 0));
+            Assert.Same(panel.FindResource("DividerBrush"), line.Background);
+        }
+        return Task.CompletedTask;
+    }, timeoutSeconds: 10);
+
+    [Theory]
+    [InlineData(true, "Cancel", "AccentBrush", "DangerBrush")]
+    [InlineData(false, "Go on", null, "AccentBrush")]
+    public Task Prompts_OfferAMilderChoiceThatEnterNeverPicks(bool warning, string expectedDefault, string? alternativeBrush, string brush) =>
+        WpfTest.RunAsync(() =>
+        {
+            var dialog = new PowerDesk.Views.PromptDialog("Review the selected target.", "Review", "Go on", warning, "Turn off instead");
+            try
+            {
+                dialog.Resources.MergedDictionaries.Add(Load("Themes/Dark"));
+                dialog.Resources.MergedDictionaries.Add(Load("Styles"));
+                var (alternative, buttons) = (dialog.AlternativeAction, new[] { dialog.CancelAction, dialog.AlternativeAction, dialog.AcceptAction });
+                Assert.Equal((Visibility.Visible, "Turn off instead"), (alternative.Visibility, alternative.Content));
+                Assert.Equal(expectedDefault, Assert.Single(buttons, b => b.IsDefault).Content);
+                Assert.Equal(expectedDefault, ((Button)System.Windows.Input.FocusManager.GetFocusedElement(dialog)).Content);
+                Assert.Same(dialog.CancelAction, Assert.Single(buttons, b => b.IsCancel));
+                Assert.Equal(PromptChoice.Cancel, dialog.Choice);
+                foreach (var theme in Enum.GetValues<AppTheme>())
+                {
+                    dialog.Resources.MergedDictionaries[0] = Load($"Themes/{theme}");
+                    Assert.Same(dialog.FindResource(brush), dialog.AcceptAction.Background);
+                    if (alternativeBrush is not null) Assert.Same(dialog.FindResource(alternativeBrush), alternative.Background);
+                }
+            }
+            finally { dialog.Close(); }
+            return Task.CompletedTask;
+        }, timeoutSeconds: 10);
+
+    [Fact]
+    public Task Prompts_ReportTheButtonThatWasChosen() => WpfTest.RunAsync(() =>
+    {
+        foreach (var expected in Enum.GetValues<PromptChoice>())
+        {
+            var dialog = new PowerDesk.Views.PromptDialog("Review the selected target.", "Review", "Delete", warning: true, "Turn off instead");
+            var button = expected switch
+            {
+                PromptChoice.Action => dialog.AcceptAction,
+                PromptChoice.Alternative => dialog.AlternativeAction,
+                _ => dialog.CancelAction,
+            };
+            // Only a dialog that is on screen can close with a result, and tests never show one.
+            try { button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
+            catch (InvalidOperationException) { }
+            Assert.Equal(expected, dialog.Choice);
+            dialog.Close();
+        }
+        return Task.CompletedTask;
+    }, timeoutSeconds: 10);
+
+    [Fact]
+    public Task Prompts_ScrollALongTextWithTheKeyboard() => WpfTest.RunAsync(async () =>
+    {
+        var text = string.Join("\n", Enumerable.Range(1, 60).Select(i => $"Entry {i}"));
+        var dialog = new PowerDesk.Views.PromptDialog(text, "Review", "Delete", warning: true);
+        try
+        {
+            dialog.Resources.MergedDictionaries.Add(Load("Themes/Dark"));
+            dialog.Resources.MergedDictionaries.Add(Load("Styles"));
+            var content = (UIElement)dialog.Content;
+            content.Measure(new System.Windows.Size(480, double.PositiveInfinity));
+            content.Arrange(new Rect(content.DesiredSize));
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+
+            var (scroller, last) = (dialog.PromptScroller, 0d);
+            int Press(Key key) // The direction in which it moved.
+            {
+                var binding = dialog.InputBindings.OfType<KeyBinding>().Single(b => b.Key == key);
+                ((RoutedCommand)binding.Command).Execute(null, binding.CommandTarget);
+                content.UpdateLayout();
+                var moved = Math.Sign(scroller.VerticalOffset - last);
+                last = scroller.VerticalOffset;
+                return moved;
+            }
+            Assert.Equal((1, 1, -1, -1), (Press(Key.Down), Press(Key.PageDown),
+                Press(Key.Up), Press(Key.PageUp)));
+            Assert.Equal((1, scroller.ScrollableHeight), (Press(Key.End), scroller.VerticalOffset));
+            Assert.Equal((-1, 0), (Press(Key.Home), scroller.VerticalOffset));
+            Assert.False(scroller.Focusable); // So a click on the text leaves the focus on the buttons.
+        }
+        finally { dialog.Close(); }
+    }, timeoutSeconds: 10);
 
     [Fact]
     public Task TrayMenuAndToolSubmenu_FollowThemeChanges() => WpfTest.RunAsync(() =>

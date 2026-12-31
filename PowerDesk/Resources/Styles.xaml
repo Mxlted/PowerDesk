@@ -881,6 +881,16 @@
         <Setter Property="Margin" Value="4,4"/>
         <Setter Property="Height" Value="1"/>
     </Style>
+    <!-- Menus ignore the style above and look for this key. The built-in one draws a fixed gray line. -->
+    <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator" BasedOn="{StaticResource {x:Type Separator}}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Separator">
+                    <Border Background="{TemplateBinding Background}"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!-- ============ TABCONTROL ============ -->
     <Style TargetType="TabControl">

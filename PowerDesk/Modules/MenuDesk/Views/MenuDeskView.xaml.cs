@@ -1,15 +1,15 @@
 using System;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 using PowerDesk.Modules.MenuDesk.Models;
 using PowerDesk.Modules.MenuDesk.ViewModels;
 using UserControl = System.Windows.Controls.UserControl;
 using ContextMenuEventArgs = System.Windows.Controls.ContextMenuEventArgs;
 using DataGrid = System.Windows.Controls.DataGrid;
 using DataGridRow = System.Windows.Controls.DataGridRow;
-using DependencyObject = System.Windows.DependencyObject;
-using MouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
-using VisualTreeHelper = System.Windows.Media.VisualTreeHelper;
 
 namespace PowerDesk.Modules.MenuDesk.Views;
 
@@ -17,6 +17,8 @@ public partial class MenuDeskView : UserControl
 {
     private readonly MenuDeskViewModel _vm;
     private MenuEntry? _menuEntry;
+    /// <summary>What had the keyboard focus when the work area was disabled, what it was about, and which row was selected.</summary>
+    private (FrameworkElement Element, object? About, int Row)? _focused;
 
     public MenuDeskView(MenuDeskViewModel vm)
     {
@@ -54,12 +56,41 @@ public partial class MenuDeskView : UserControl
     private void ToggleMenu_Click(object sender, RoutedEventArgs e) => Run(_vm.ToggleAsync(_menuEntry));
     private void OpenLocationMenu_Click(object sender, RoutedEventArgs e) => _vm.OpenFileLocation(_menuEntry);
     private void CopyDetailsMenu_Click(object sender, RoutedEventArgs e) => _vm.CopyDetails(_menuEntry);
+    private void DeleteMenu_Click(object sender, RoutedEventArgs e) => Run(_vm.DeleteAsync(_menuEntry));
 
     private void OpenLocation_Click(object sender, RoutedEventArgs e) => _vm.OpenFileLocation(_vm.SelectedEntry);
     private void CopyDetails_Click(object sender, RoutedEventArgs e) => _vm.CopyDetails(_vm.SelectedEntry);
+    private void Delete_Click(object sender, RoutedEventArgs e) => Run(_vm.DeleteAsync(_vm.SelectedEntry));
 
     private void BulkOn_Click(object sender, RoutedEventArgs e)  => Run(_vm.TurnOnAsync(EntriesGrid.SelectedItems));
     private void BulkOff_Click(object sender, RoutedEventArgs e) => Run(_vm.TurnOffAsync(EntriesGrid.SelectedItems));
+    private void BulkDelete_Click(object sender, RoutedEventArgs e) => Run(_vm.DeleteAsync(EntriesGrid.SelectedItems));
+
+    // Disabling this area while a change runs takes the keyboard focus from it. Give it back, so that the keyboard can go on from there.
+    private void WorkArea_IsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (WorkArea.IsEnabled) Dispatcher.InvokeAsync(ReturnFocus, DispatcherPriority.Input);
+        else if (WorkArea.IsKeyboardFocusWithin && Keyboard.FocusedElement is FrameworkElement element)
+            _focused = (element, element.DataContext, EntriesGrid.SelectedIndex);
+    }
+
+    private void ReturnFocus()
+    {
+        if (_focused is not { } last || !WorkArea.IsEnabled) return; // Disabled again already, as when a scan follows the change.
+        _focused = null;
+        var elsewhere = Keyboard.FocusedElement is Visual focused && !focused.IsAncestorOf(WorkArea);
+        if (elsewhere || Window.GetWindow(this)?.IsActive != true) return;
+
+        // The list reuses its cells for other entries.
+        var isSame = last.Element.DataContext == last.About || !EntriesGrid.IsAncestorOf(last.Element);
+        if (isSame && last.Element.IsVisible && last.Element.Focus() || EntriesGrid.Items.Count == 0) return;
+
+        // Go to the selected entry. After a deletion, that is the one that took its place.
+        var item = EntriesGrid.SelectedItem ?? EntriesGrid.Items[Math.Clamp(last.Row, 0, EntriesGrid.Items.Count - 1)];
+        EntriesGrid.ScrollIntoView(item);
+        EntriesGrid.UpdateLayout();
+        (EntriesGrid.ItemContainerGenerator.ContainerFromItem(item) as DataGridRow)?.MoveFocus(new(FocusNavigationDirection.First));
+    }
 
     private void DataGrid_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {

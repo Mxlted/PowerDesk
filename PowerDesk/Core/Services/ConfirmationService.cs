@@ -4,23 +4,33 @@ using Application = System.Windows.Application;
 
 namespace PowerDesk.Core.Services;
 
+public enum PromptChoice { Cancel, Action, Alternative }
+
 public interface IConfirmationService
 {
     /// <summary>Returns true only when the user chooses the named action.</summary>
     bool Confirm(string message, string title, string action, bool destructive = false);
+
+    /// <summary>Also offers another way to get there, such as turning something off instead of deleting it. Null leaves it out.</summary>
+    PromptChoice Choose(string message, string title, string action, string? alternative, bool destructive = false) =>
+        Confirm(message, title, action, destructive) ? PromptChoice.Action : PromptChoice.Cancel;
 }
 
 public sealed class ConfirmationService : IConfirmationService
 {
-    public bool Confirm(string message, string title, string action, bool destructive = false)
+    public bool Confirm(string message, string title, string action, bool destructive = false) =>
+        Choose(message, title, action, alternative: null, destructive) == PromptChoice.Action;
+
+    public PromptChoice Choose(string message, string title, string action, string? alternative, bool destructive = false)
     {
-        bool accepted = false;
+        var choice = PromptChoice.Cancel;
         UiDispatcher.Invoke(() =>
         {
-            var owner = Application.Current?.MainWindow;
-            accepted = new PromptDialog(message, title, action, destructive).ShowFor(owner);
+            var dialog = new PromptDialog(message, title, action, destructive, alternative);
+            dialog.ShowFor(Application.Current?.MainWindow);
+            choice = dialog.Choice;
         });
-        return accepted;
+        return choice;
     }
 
     internal static void Notify(string message, string title, bool warning = true)

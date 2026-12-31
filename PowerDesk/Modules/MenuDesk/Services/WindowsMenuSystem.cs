@@ -29,6 +29,9 @@ internal sealed class WindowsMenuSystem(ILogger log, IconService icons) : IMenuS
 
     public MenuSwitchState? Read(MenuSwitch target) => _registry.Read(target);
     public void Write(MenuSwitch target, bool on, string name) => _registry.Write(target, on, name);
+    public MenuKeyCopy? Copy(bool forEveryone, string path) => _registry.Copy(forEveryone, path);
+    public void Delete(MenuKeyCopy copy) => _registry.Delete(copy);
+    public void Restore(MenuKeyCopy copy) => _registry.Restore(copy);
 
     public void NotifyChanged() => SHChangeNotify(AssociationsChanged, 0, 0, 0);
 

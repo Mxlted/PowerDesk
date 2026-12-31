@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using PowerDesk.Modules.MenuDesk.Models;
 
 namespace PowerDesk.Modules.MenuDesk.Services;
@@ -15,12 +19,21 @@ internal sealed record MenuCommand
 {
     /// <summary>False when all that remains is a value that hid a command since removed.</summary>
     public bool IsRegistered { get; init; }
+    /// <summary>The command comes from the user's classes. One in the machine's classes under the same name either is not there or runs something else.</summary>
     public bool PerUser { get; init; }
     public string? Text { get; init; }
     public string? Icon { get; init; }
     public string? CommandLine { get; init; }
     /// <summary>The component that runs the command when it has no command line.</summary>
     public string? Component { get; init; }
+    /// <summary>Another component receives the file as if it were dropped. Windows prefers it over the command line.</summary>
+    public bool HasDropTarget { get; init; }
+    /// <summary>It opens a submenu, whatever else its key holds.</summary>
+    public bool IsSubmenu { get; init; }
+    /// <summary>Windows Installer can fetch the program when this is used.</summary>
+    public bool InstallsOnDemand { get; init; }
+    /// <summary>Windows added it for an app package and keeps it up to date.</summary>
+    public bool InPackage { get; init; }
     public string? Condition { get; init; }
     public bool ShiftOnly { get; init; }
 
@@ -46,6 +59,8 @@ internal sealed record MenuHandler
     /// <summary>The key itself is named after the component, so its value has no say.</summary>
     public bool KeyedByClsid { get; init; }
     public bool PerUser { get; init; }
+    /// <summary>The machine's classes register the same component here, whether or not the user's do too.</summary>
+    public bool ForEveryone { get; init; }
     /// <summary>The user value that covers the machine-wide registration, if there is one.</summary>
     public string? Cover { get; init; }
     public bool Covered => Cover is not null;
@@ -56,19 +71,24 @@ internal sealed record MenuHandler
 internal sealed record MenuComponent
 {
     public string? Name { get; init; }
-    /// <summary>The library Explorer loads, or the command line of a program that runs on its own.</summary>
-    public string? Server { get; init; }
-    public bool IsProgram { get; init; }
+    /// <summary>The library that Explorer loads.</summary>
+    public string? Library { get; init; }
     public string? CodeBase { get; init; }
+    /// <summary>The command line of a component that runs as a program of its own.</summary>
+    public string? Program { get; init; }
+    /// <summary>False only when Windows holds nothing at all under this ID.</summary>
     public bool IsRegistered { get; init; }
+    public bool ForEveryone { get; init; }
+    public bool InstallsOnDemand { get; init; }
+    public bool InPackage { get; init; }
 }
 
 /// <summary>
 /// The registry behind Explorer's right-click menu. Windows lays the user's classes over the machine's, value by value,
 /// so one value under HKEY_CURRENT_USER hides a machine-wide entry without touching its registration.
-/// Every write in this class lands under HKEY_CURRENT_USER.
+/// Turning entries on and off only writes there. Deleting an entry can also remove its key from the machine's classes.
 /// </summary>
-internal sealed class MenuRegistry(RegistryKey user, RegistryKey machine) : IDisposable
+internal sealed partial class MenuRegistry(RegistryKey user, RegistryKey machine) : IDisposable
 {
     private const string Classes = @"Software\Classes";
     private const string Extensions = @"Software\Microsoft\Windows\CurrentVersion\Shell Extensions";
@@ -114,22 +134,35 @@ internal sealed class MenuRegistry(RegistryKey user, RegistryKey machine) : IDis
         var ownContent = mine is not null && (mine.SubKeyCount > 0 ||
             userNames.Any(n => !n.Equals(HideFlag, StringComparison.OrdinalIgnoreCase) && !n.Equals(OldHideFlag, StringComparison.OrdinalIgnoreCase)));
 
+        bool Either(string name) => UserHas(name) || Has(shared, name);
         string? Value(string name) => (mine?.GetValue(name, null, Raw) ?? shared?.GetValue(name, null, Raw)) as string;
+        var line = Text($@"{path}\command", "");
+        var component = Value("ExplorerCommandHandler") ?? Text($@"{path}\command", "DelegateExecute");
+        using var sharedCommand = shared?.OpenSubKey("command");
+        var replaced = shared is not null &&
+            !(IsSame(line, sharedCommand?.GetValue("", null, Raw)) &&
+              IsSame(component, shared.GetValue("ExplorerCommandHandler", null, Raw) ?? sharedCommand?.GetValue("DelegateExecute", null, Raw)));
         return new()
         {
             IsRegistered = shared is not null || ownContent,
-            PerUser = shared is null,
+            PerUser = shared is null || replaced,
             Text = Value("MUIVerb") is { Length: > 0 } text ? text : Value(""),
             Icon = Value("Icon"),
-            CommandLine = Text($@"{path}\command", ""),
-            Component = Value("ExplorerCommandHandler") ?? Text($@"{path}\command", "DelegateExecute"),
+            CommandLine = line,
+            Component = component,
+            HasDropTarget = Text($@"{path}\DropTarget", "Clsid") is not null,
+            IsSubmenu = Either("SubCommands") || Either("ExtendedSubCommandsKey"),
+            InstallsOnDemand = HasInstaller($@"{path}\command"),
+            InPackage = Either("PackageId"),
             Condition = Value("AppliesTo"),
-            ShiftOnly = UserHas("Extended") || Has(shared, "Extended"),
+            ShiftOnly = Either("Extended"),
             UserFlag = UserHas(HideFlag) ? HideFlag : UserHas(OldHideFlag) ? OldHideFlag : null,
             HiddenForAll = Has(shared, OldHideFlag),
             HiddenByDesign = Has(shared, HideFlag) || Has(shared, FeatureFlag),
             IsOurs = mine?.GetValue(HideFlag) is MenuDeskLogic.Marker,
         };
+
+        static bool IsSame(string? merged, object? own) => string.Equals(merged, own as string, StringComparison.OrdinalIgnoreCase);
     }
 
     public MenuHandler? ReadHandler(string cls, string key)
@@ -138,32 +171,48 @@ internal sealed class MenuRegistry(RegistryKey user, RegistryKey machine) : IDis
         using var shared = OpenClass(machine, HandlerPath(cls, key));
         if (mine is null && shared is null) return null;
         if (MenuDeskLogic.HandlerId(key) is { } named)
-            return new() { Clsid = named, KeyedByClsid = true, PerUser = shared is null };
+            return new() { Clsid = named, KeyedByClsid = true, PerUser = shared is null, ForEveryone = shared is not null };
 
         var userText = mine?.GetValue("") as string;
-        if (MenuDeskLogic.HandlerId(userText) is { } own) return new() { Clsid = own, PerUser = true };
-
         var registered = MenuDeskLogic.HandlerId(shared?.GetValue("") as string);
+        if (MenuDeskLogic.HandlerId(userText) is { } own) return new() { Clsid = own, PerUser = true, ForEveryone = own == registered };
+
         if (registered is null && userText != MenuDeskLogic.Marker) return null; // Explorer cannot load it from here.
-        return new() { Clsid = registered, Cover = userText };
+        return new() { Clsid = registered, Cover = userText, ForEveryone = registered is not null };
     }
 
     /// <summary>Component IDs on the block list with their data. IDs are upper case.</summary>
     public IReadOnlyDictionary<string, string> BlockedForUser() => ReadBlockList(user);
     public IReadOnlyDictionary<string, string> BlockedForAll() => ReadBlockList(machine);
 
-    public MenuComponent ReadComponent(string clsid)
+    /// <param name="for32Bit">Reads what 32-bit programs see. They share the menu entries but have component IDs of their own.</param>
+    public MenuComponent ReadComponent(string clsid, bool for32Bit = false)
     {
-        var path = $@"CLSID\{clsid}";
-        var library = Text($@"{path}\InprocServer32", "");
-        var program = library is null ? Text($@"{path}\LocalServer32", "") : null;
-        using var package = OpenClass(machine, $@"PackagedCom\ClassIndex\{clsid}") ?? OpenClass(user, $@"PackagedCom\ClassIndex\{clsid}");
+        var path = $@"{(for32Bit ? @"WOW6432Node\" : "")}CLSID\{clsid}";
+        var packaged = Exists($@"PackagedCom\ClassIndex\{clsid}");
+        using var shared = OpenClass(machine, path);
         return new()
         {
-            Name = Text(path, ""), Server = library ?? program, IsProgram = program is not null,
+            Name = Text(path, ""), Library = Text($@"{path}\InprocServer32", ""), Program = Text($@"{path}\LocalServer32", ""),
             CodeBase = Text($@"{path}\InprocServer32", "CodeBase"),
-            IsRegistered = library is not null || program is not null || package is not null,
+            IsRegistered = packaged || Exists(path), ForEveryone = shared is not null, InPackage = packaged,
+            InstallsOnDemand = HasInstaller($@"{path}\InprocServer32") || HasInstaller($@"{path}\LocalServer32"),
         };
+    }
+
+    /// <summary>Windows Installer leaves its own reference beside the path of a program: a value named after the key it is in.</summary>
+    private bool HasInstaller(string path)
+    {
+        var name = path[(path.LastIndexOf('\\') + 1)..];
+        using var mine = OpenClass(user, path);
+        using var shared = OpenClass(machine, path);
+        return Has(mine, name) || Has(shared, name);
+    }
+
+    private bool Exists(string path)
+    {
+        using var key = OpenClass(user, path) ?? OpenClass(machine, path);
+        return key is not null;
     }
 
     /// <summary>
@@ -324,6 +373,64 @@ internal sealed class MenuRegistry(RegistryKey user, RegistryKey machine) : IDis
         return true;
     }
 
+    // ---------------------------------------------------------------- Deleting
+
+    /// <summary>
+    /// One registration of an entry with everything under it, or null when it is not there. Any part that cannot be read fails the copy.
+    /// </summary>
+    public MenuKeyCopy? Copy(bool forEveryone, string path)
+    {
+        using var root = OpenClass(Hive(forEveryone, path), path);
+        if (root is null) return null;
+        var copy = new MenuKeyCopy(forEveryone, path, []);
+        Add(root, string.Empty);
+        return copy;
+
+        void Add(RegistryKey key, string name)
+        {
+            copy.Keys.Add(new(name, key.GetValueNames().Select(value => ReadRaw(key, value)).ToList()));
+            foreach (var child in key.GetSubKeyNames())
+            {
+                using var below = key.OpenSubKey(child) ?? throw new IOException("Part of this entry cannot be read.");
+                Add(below, name.Length == 0 ? child : $@"{name}\{child}");
+            }
+        }
+    }
+
+    /// <summary>Deletes what a copy holds, lowest keys first. A key that was added since then is not deleted, and stops this.</summary>
+    public void Delete(MenuKeyCopy copy)
+    {
+        var hive = Hive(copy.ForEveryone, copy.Path);
+        foreach (var path in copy.Keys.Select(key => ClassPath(copy, key)).OrderByDescending(path => path.Length))
+            hive.DeleteSubKey(path, throwOnMissingSubKey: false);
+        // The machine's classes keep their parent keys, as they do when Windows or an app uninstalls something.
+        if (!copy.ForEveryone) RemoveEmptyKeys(copy.Path[..copy.Path.LastIndexOf('\\')]);
+    }
+
+    /// <summary>Writes back everything in a copy.</summary>
+    public void Restore(MenuKeyCopy copy)
+    {
+        var hive = Hive(copy.ForEveryone, copy.Path);
+        foreach (var part in copy.Keys)
+        {
+            using var key = hive.CreateSubKey(ClassPath(copy, part), writable: true);
+            foreach (var value in part.Values) WriteRaw(key, value);
+        }
+    }
+
+    // Copies come back from a settings file, and an incomplete path would reach every command of a class.
+    private RegistryKey Hive(bool forEveryone, string path) =>
+        IsEntryPath(path) ? forEveryone ? machine : user : throw new ArgumentException("Not the key of one menu entry.", nameof(path));
+
+    private static string ClassPath(MenuKeyCopy copy, MenuSubkeyCopy key) =>
+        key.Path.Length == 0 ? $@"{Classes}\{copy.Path}" : $@"{Classes}\{copy.Path}\{key.Path}";
+
+    [GeneratedRegex(@"^([^\\]+\\)+(shell|shellex\\ContextMenuHandlers)\\[^\\]+\z", RegexOptions.IgnoreCase)]
+    private static partial Regex EntryPath();
+
+    /// <summary>True for the key of a single command or extension, and for nothing above or below it.</summary>
+    public static bool IsEntryPath(string? path) => path is not null && EntryPath().IsMatch(path);
+
     // ---------------------------------------------------------------- Helpers
 
     public static string CommandPath(string cls, string verb) => $@"{cls}\shell\{verb}";
@@ -354,4 +461,32 @@ internal sealed class MenuRegistry(RegistryKey user, RegistryKey machine) : IDis
             if (MenuDeskLogic.HandlerId(name) is { } id) blocked[id] = list!.GetValue(name) as string ?? string.Empty;
         return blocked;
     }
+
+    // ---------------------------------------------------------------- Windows API
+
+    // .NET converts text and has no way to write some kinds of value, so copies go around it.
+
+    private static MenuValueCopy ReadRaw(RegistryKey key, string name)
+    {
+        var size = 0;
+        Check(RegQueryValueEx(key.Handle, name, 0, out _, null, ref size));
+        var data = new byte[size];
+        Check(RegQueryValueEx(key.Handle, name, 0, out var kind, data, ref size));
+        return new(name, kind, data[..size]);
+    }
+
+    // Windows adds the missing end to a text value if zeros happen to follow it in memory, so make sure that none do.
+    private static void WriteRaw(RegistryKey key, MenuValueCopy value) =>
+        Check(RegSetValueEx(key.Handle, value.Name, 0, value.Kind, [.. value.Data, 0xFF, 0xFF], value.Data.Length));
+
+    private static void Check(int result)
+    {
+        if (result != 0) throw new Win32Exception(result);
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegQueryValueExW")]
+    private static extern int RegQueryValueEx(SafeRegistryHandle key, string name, nint reserved, out int kind, [Out] byte[]? data, ref int size);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegSetValueExW")]
+    private static extern int RegSetValueEx(SafeRegistryHandle key, string name, int reserved, int kind, byte[] data, int size);
 }

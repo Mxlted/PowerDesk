@@ -79,7 +79,8 @@ public sealed class JsonStorageService
         finally { _gate.Release(); }
     }
 
-    public async Task<bool> SaveAsync<T>(string path, T value)
+    /// <param name="flush">Waits until the data is on the disk itself, for a save that something irreversible depends on.</param>
+    public async Task<bool> SaveAsync<T>(string path, T value, bool flush = false)
     {
         try
         {
@@ -99,12 +100,14 @@ public sealed class JsonStorageService
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var tmp = path + ".tmp";
                 await File.WriteAllTextAsync(tmp, json).ConfigureAwait(false);
+                if (flush) FlushToDisk(tmp);
                 if (File.Exists(path))
                 {
                     try { File.Replace(tmp, path, null, ignoreMetadataErrors: true); }
                     catch (PlatformNotSupportedException) { File.Move(tmp, path, overwrite: true); }
                 }
                 else File.Move(tmp, path);
+                if (flush) FlushToDisk(path); // Now the new name as well.
                 return true;
             }
             finally { _gate.Release(); }
@@ -114,6 +117,12 @@ public sealed class JsonStorageService
             _log.Error($"Save failed for {path}: {ex.Message}", ex);
             return false;
         }
+    }
+
+    private static void FlushToDisk(string path)
+    {
+        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite);
+        RandomAccess.FlushToDisk(file);
     }
 
     private enum ReadState { Valid, Missing, Invalid, Unavailable }

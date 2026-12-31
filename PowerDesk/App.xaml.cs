@@ -154,7 +154,7 @@ public partial class App : Application
         Modules.Register(new ColorPickerModule(Logger, Status));
         Modules.Register(new FileLockFinderModule(Logger, Status, RecentActions, Permissions, Confirm));
         Modules.Register(new PathEditorModule(Logger, Storage, Status, RecentActions, Permissions, Confirm));
-        Modules.Register(new MenuDeskModule(Logger, Storage, Status, RecentActions, Icons, Confirm));
+        Modules.Register(new MenuDeskModule(Logger, Storage, Status, RecentActions, Icons, Permissions, Confirm));
 
         Navigation = new ToolNavigation(Modules.Modules);
         Tray = new TrayIconService(Logger);
