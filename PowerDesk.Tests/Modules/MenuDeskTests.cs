@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using PowerDesk.Modules.MenuDesk.Models;
@@ -37,13 +38,14 @@ public sealed class MenuDeskTests
         public readonly MenuRegistry Registry;
         public MenuScanSources Sources = new();
 
-        public Hives()
+        /// <param name="administrator">False when MenuDesk can only read the machine's hive. The test itself can always write to it.</param>
+        public Hives(bool administrator = true)
         {
             (User, Machine) = (Load("user"), Load("machine"));
             User.CreateSubKey(@"Software\Classes").Dispose();
             // Windows ships with these, so that Explorer opens folders and drives whatever else is registered.
             foreach (var cls in new[] { "Directory", "Drive" }) Set(Machine, $@"Software\Classes\{cls}\shell", "", "none");
-            Registry = new(User, Machine);
+            Registry = new(User, administrator ? Machine : Machine.OpenSubKey("")!);
         }
 
         private RegistryKey Load(string name)
@@ -55,6 +57,7 @@ public sealed class MenuDeskTests
         public void Dispose()
         {
             Registry.Dispose();
+            Machine.Dispose();
             Directory.Delete(_dir, recursive: true);
         }
 
@@ -713,7 +716,7 @@ public sealed class MenuDeskTests
     {
         public int Notified;
         public Action<MenuKeyCopy>? BeforeDelete, BeforeRestore;
-        public Action? BeforeWrite;
+        public Action? BeforeWrite, BeforeForget;
         /// <summary>Reports success and does nothing, as Windows can when another tool protects a key.</summary>
         public string Ignores = "";
         public MenuScan Scan() => hives.Scan();
@@ -733,6 +736,11 @@ public sealed class MenuDeskTests
         {
             BeforeRestore?.Invoke(copy);
             if (Ignores != nameof(Restore)) hives.Registry.Restore(copy);
+        }
+        public void Forget(MenuKeyCopy copy)
+        {
+            BeforeForget?.Invoke();
+            hives.Registry.Forget(copy);
         }
         public void NotifyChanged() => Notified++;
         public DateTime? ExplorerStarted => null;
@@ -1289,6 +1297,7 @@ public sealed class MenuDeskTests
     [InlineData("gone")]
     [InlineData("changed while asking")]
     [InlineData("added while asking")]
+    [InlineData("half gone while asking")]
     public void Delete_RefusesAnEntryThatIsNoLongerWhatTheListShows(string what)
     {
         using var hives = new Hives();
@@ -1307,6 +1316,7 @@ public sealed class MenuDeskTests
         var removals = controller.Prepare([listed], change);
         if (what == "changed while asking") Hives.Set(hives.User, Entry("Tool"), "Icon", "new.ico");
         if (what == "added while asking") hives.User.CreateSubKey(Entry(@"Tool\DropTarget")).Dispose();
+        if (what == "half gone while asking") hives.User.DeleteSubKey(Entry(@"Tool\command")); // Its uninstaller is at work.
         var before = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
         var deleted = controller.Delete(removals, change);
 
@@ -1400,6 +1410,42 @@ public sealed class MenuDeskTests
     }
 
     [Fact]
+    public void Delete_StopsWhenUndoWouldNotRecognizeTheCopy()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "Directory", "Tool", "Tool", Tool);
+        Hives.Unreadable(hives.Machine, @"Software\PowerDesk");
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+
+        var change = Delete(controller, hives.Find("Tool"));
+
+        Assert.Equal((true, MenuController.Kept), (change.IsEmpty, change.Error));
+        Assert.True(hives.Find("Tool").IsMissing);
+    }
+
+    [Fact]
+    public void Delete_LosesNothingWhenAnotherProgramAddsToTheEntryAtThatMoment()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "Directory", "Tool", "Tool", Tool);
+        var before = Hives.Dump(hives.Machine);
+        var system = new RegistrySystem(hives) { BeforeDelete = _ => Hives.Set(hives.Machine, Entry(@"Tool\New"), "", "") };
+        var controller = new MenuController(new NullLogger(), system);
+
+        var change = Delete(controller, hives.Find("Tool"));
+
+        Assert.Equal((true, false), (change.IsEmpty, change.Error is null)); // The command under it was gone for a moment.
+        hives.Machine.DeleteSubKey(Entry(@"Tool\New"));
+        Assert.Equal(before, Hives.Dump(hives.Machine));
+
+        // A newer version of what was copied stays as it is. The history keeps the copy.
+        system.BeforeDelete += _ => Hives.Set(hives.Machine, Entry("Tool"), "", "Newer tool");
+        change = Delete(controller, hives.Find("Tool"));
+        Assert.Equal((MenuController.Broken, 1), (change.Error, change.Keys.Count));
+        Assert.True(PutBack(controller, change).KeptNewer);
+    }
+
+    [Fact]
     public void PutBack_NeverOverwritesANewerRegistration()
     {
         using var hives = new Hives();
@@ -1421,6 +1467,100 @@ public sealed class MenuDeskTests
         hives.Machine.DeleteSubKeyTree(Entry("Newer"));
         Assert.False(PutBack(controller, deletion).KeptNewer);
         Assert.Equal(machine, Hives.Dump(hives.Machine));
+    }
+
+    // Any program of the user's can change the settings file that holds the copies. What every user runs is not for it to decide.
+    [Fact]
+    public void PutBack_WritesForEveryUserOnlyWhatPowerDeskCopied()
+    {
+        using var hives = new Hives();
+        Hives.Command(hives.Machine, "Directory", "Tool", "Tool", Tool);
+        Hives.Command(hives.Machine, "exefile", "runas", "Run as administrator", "\"%1\" %*");
+        var before = Hives.Dump(hives.Machine);
+        var system = new RegistrySystem(hives);
+        var controller = new MenuController(new NullLogger(), system);
+        var copy = Assert.Single(Delete(controller, hives.Find("Tool")).Keys);
+        var deleted = Hives.Dump(hives.Machine);
+
+        MenuKeyCopy With(Func<MenuValueCopy, MenuValueCopy> change) =>
+            copy with { Keys = copy.Keys.Select(k => k with { Values = k.Values.Select(change).ToList() }).ToList() };
+        var other = new MenuValueCopy("", 1, Encoding.Unicode.GetBytes("other.exe\0"));
+        var runas = hives.Registry.Copy(true, @"exefile\shell\runas")!;
+        var forged = new[]
+        {
+            new MenuKeyCopy(true, @"*\shell\New", [new("", []), new("command", [other])]),
+            copy with { Path = @"*\shell\Tool" },
+            copy with { Keys = copy.Keys.Select(k => k with { Path = k.Path.Replace("command", "ddeexec") }).ToList() },
+            copy with { Keys = [.. copy.Keys, new("command", [other])] },
+            With(value => value with { Name = "DelegateExecute" }),
+            With(value => value with { Kind = 2 }),
+            With(value => value with { Data = other.Data }),
+            runas with { Keys = [.. runas.Keys, new("command", [other])] }, // Holds all that is there, then replaces it.
+        };
+        Assert.All(forged, key =>
+        {
+            Hives.Set(hives.User, @"Software\PowerDesk\DeletedMenuEntries", MenuRegistry.Checksum(key), key.Path); // Any program can write there.
+            var change = controller.PutBack([key], []);
+            Assert.Equal((MenuController.Altered, 0), (change.Error, change.Keys.Count));
+            Assert.Equal(deleted, Hives.Dump(hives.Machine));
+        });
+
+        copy = JsonSerializer.Deserialize<MenuKeyCopy>(JsonSerializer.Serialize(copy))!;
+        system.BeforeForget = () => throw new UnauthorizedAccessException();
+        var back = controller.PutBack([copy], []);
+        Assert.Equal((null, 1), (back.Error, back.Keys.Count)); // The entry is there, even if its checksum still is as well.
+        Assert.NotEqual(before, Hives.Dump(hives.Machine));
+        system.BeforeForget = null;
+        Assert.Null(controller.PutBack([copy], []).Error);
+        Assert.Equal(before, Hives.Dump(hives.Machine));
+    }
+
+    // If this fails, entries that an earlier version deleted for every user can no longer be put back.
+    [Fact]
+    public void PutBack_RecognizesCopiesFromEarlierVersions()
+    {
+        var copy = new MenuKeyCopy(true, @"Directory\shell\Tool", [new("", [new("", 1, [84, 0, 0, 0]), new("Größe", 4, [1, 0, 0, 0])]), new("command", [])]);
+        Assert.Equal("8429E1990A78B893115B3EF5217163899F104FF5770EAE72CF637916F179BB17", MenuRegistry.Checksum(copy));
+    }
+
+    [Fact]
+    public void Delete_LeavesTheMachineAloneWithoutAdministratorAccess()
+    {
+        using var hives = new Hives(administrator: false);
+        Hives.Command(hives.User, "Directory", "Mine", "Mine", Tool);
+        Hives.Command(hives.Machine, "Directory", "Everyone's", "Everyone's", Tool);
+        var (user, machine) = (Hives.Dump(hives.User), Hives.Dump(hives.Machine));
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+
+        var change = Delete(controller, hives.Find("Mine"));
+        Assert.Equal((null, 1), (change.Error, change.Keys.Count));
+        Assert.Null(PutBack(controller, change).Error);
+        Assert.Equal(MenuController.Kept, Delete(controller, hives.Find("Everyone's")).Error);
+
+        Assert.Equal((user, machine), (Hives.Dump(hives.User), Hives.Dump(hives.Machine)));
+    }
+
+    // Python registers each version as a key of its own, below an entry that stays the same.
+    [Fact]
+    public void PutBack_AddsNoOldItemsToANewerSubmenu()
+    {
+        using var hives = new Hives();
+        void Install(string version)
+        {
+            Hives.Set(hives.Machine, Entry("Python"), "MUIVerb", "Edit with Python");
+            Hives.Set(hives.Machine, Entry("Python"), "SubCommands", "");
+            Hives.Set(hives.Machine, Entry($@"Python\shell\{version}\command"), "", Tool);
+        }
+        Install("3.14");
+        var controller = new MenuController(new NullLogger(), new RegistrySystem(hives));
+        var deletion = Delete(controller, hives.Find("Edit with Python"));
+        Install("3.15");
+        var newer = Hives.Dump(hives.Machine);
+
+        var change = PutBack(controller, deletion);
+
+        Assert.Equal((null, true, 0), (change.Error, change.KeptNewer, change.Keys.Count));
+        Assert.Equal(newer, Hives.Dump(hives.Machine));
     }
 
     [Fact]

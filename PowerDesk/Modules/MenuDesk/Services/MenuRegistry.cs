@@ -6,7 +6,9 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -343,7 +345,7 @@ internal sealed partial class MenuRegistry(RegistryKey user, RegistryKey machine
             return;
         }
         using (var list = user.OpenSubKey(BlockList, writable: true)) list?.DeleteValue(id, throwOnMissingValue: false);
-        DeleteIfEmpty(BlockList);
+        DeleteIfEmpty(user, BlockList);
     }
 
     private void SetClassValue(string path, string name, string text)
@@ -358,18 +360,18 @@ internal sealed partial class MenuRegistry(RegistryKey user, RegistryKey machine
     /// </summary>
     private void RemoveEmptyKeys(string path)
     {
-        while (path.Length > 0 && DeleteIfEmpty($@"{Classes}\{path}"))
+        while (path.Length > 0 && DeleteIfEmpty(user, $@"{Classes}\{path}"))
             path = path.Contains('\\') ? path[..path.LastIndexOf('\\')] : string.Empty;
     }
 
-    private bool DeleteIfEmpty(string path)
+    private static bool DeleteIfEmpty(RegistryKey hive, string path)
     {
-        using (var key = user.OpenSubKey(path))
+        using (var key = hive.OpenSubKey(path))
         {
             if (key is null) return true;
             if (key.SubKeyCount > 0 || key.ValueCount > 0) return false;
         }
-        user.DeleteSubKey(path, throwOnMissingSubKey: false);
+        hive.DeleteSubKey(path, throwOnMissingSubKey: false);
         return true;
     }
 
@@ -401,22 +403,52 @@ internal sealed partial class MenuRegistry(RegistryKey user, RegistryKey machine
     public void Delete(MenuKeyCopy copy)
     {
         var hive = Hive(copy.ForEveryone, copy.Path);
+        if (copy.ForEveryone) Remember(copy);
         foreach (var path in copy.Keys.Select(key => ClassPath(copy, key)).OrderByDescending(path => path.Length))
             hive.DeleteSubKey(path, throwOnMissingSubKey: false);
         // The machine's classes keep their parent keys, as they do when Windows or an app uninstalls something.
         if (!copy.ForEveryone) RemoveEmptyKeys(copy.Path[..copy.Path.LastIndexOf('\\')]);
     }
 
-    /// <summary>Writes back everything in a copy.</summary>
+    /// <summary>Writes back everything in a copy. For every user, that has to be a copy of something that was deleted here.</summary>
     public void Restore(MenuKeyCopy copy)
     {
         var hive = Hive(copy.ForEveryone, copy.Path);
+        if (copy.ForEveryone && !Remembers(copy)) throw new InvalidOperationException(MenuController.Altered);
         foreach (var part in copy.Keys)
         {
             using var key = hive.CreateSubKey(ClassPath(copy, part), writable: true);
             foreach (var value in part.Values) WriteRaw(key, value);
         }
     }
+
+    // Any program of the user's can change the settings file that undo reads its copies from. Only administrators can write here,
+    // so a checksum shows that a copy was deleted by PowerDesk and that nothing has changed it since.
+    private const string Product = @"Software\PowerDesk";
+    private const string Deleted = Product + @"\DeletedMenuEntries";
+
+    private void Remember(MenuKeyCopy copy)
+    {
+        using var known = machine.CreateSubKey(Deleted, writable: true);
+        known.SetValue(Checksum(copy), copy.Path);
+    }
+
+    private bool Remembers(MenuKeyCopy copy)
+    {
+        using var known = machine.OpenSubKey(Deleted);
+        return Has(known, Checksum(copy));
+    }
+
+    public void Forget(MenuKeyCopy copy)
+    {
+        if (!copy.ForEveryone) return;
+        using (var known = machine.OpenSubKey(Deleted, writable: true)) known?.DeleteValue(Checksum(copy), throwOnMissingValue: false);
+        if (DeleteIfEmpty(machine, Deleted)) DeleteIfEmpty(machine, Product);
+    }
+
+    /// <summary>Spelled out instead of taken from the whole record, because later versions have to come to the same result.</summary>
+    internal static string Checksum(MenuKeyCopy copy) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+        new { copy.Path, Keys = copy.Keys.Select(k => new { k.Path, Values = k.Values.Select(v => new { v.Name, v.Kind, v.Data }) }) })));
 
     // Copies come back from a settings file, and an incomplete path would reach every command of a class.
     private RegistryKey Hive(bool forEveryone, string path) =>

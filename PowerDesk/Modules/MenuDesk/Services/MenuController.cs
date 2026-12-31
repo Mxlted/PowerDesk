@@ -25,7 +25,10 @@ internal interface IMenuSystem
     /// <summary>The key of one registration with everything under it, or null when it is not there.</summary>
     MenuKeyCopy? Copy(bool forEveryone, string path);
     void Delete(MenuKeyCopy copy);
+    /// <summary>For every user, this takes only a copy that Delete was given. Other programs can change the file that copies are saved in.</summary>
     void Restore(MenuKeyCopy copy);
+    /// <summary>Everything in a copy is there again, so Restore does not have to know it any more.</summary>
+    void Forget(MenuKeyCopy copy);
 
     /// <summary>Tells Explorer that its menus changed.</summary>
     void NotifyChanged();
@@ -66,6 +69,7 @@ internal sealed class MenuController(ILogger log, IMenuSystem system)
     internal const string Overruled = "A setting for every user of this PC hides this entry too, so it stays off.";
     internal const string Kept = "Windows did not allow this entry to be deleted, so it is still there.";
     internal const string Broken = "Windows stopped a deletion halfway. Put the entry back from History, then try again.";
+    internal const string Altered = "Could not verify that PowerDesk saved this copy on this PC, so the entry was not put back.";
 
     public MenuChange Set(IEnumerable<MenuRequest> requests, bool on)
     {
@@ -258,6 +262,8 @@ internal sealed class MenuController(ILogger log, IMenuSystem system)
             catch (Exception ex)
             {
                 log.Warn($"Menu undo: {ex.Message}");
+                // Trying again can only help with what failed for another reason, so that is the one to report.
+                if (change.Error == Altered) change.Error = null;
                 Fail(change, IsDenied(ex) ? "Windows did not allow all of it to be put back. It is still in History, so you can try again." : ex.Message);
             }
         }
@@ -267,11 +273,7 @@ internal sealed class MenuController(ILogger log, IMenuSystem system)
 
     private bool TryPutBack(MenuKeyCopy key)
     {
-        try
-        {
-            PutBack(key);
-            return true;
-        }
+        try { return PutBack(key, justDeleted: true); }
         catch (Exception ex)
         {
             log.Warn($"Menu delete, putting back: {ex.Message}");
@@ -280,14 +282,27 @@ internal sealed class MenuController(ILogger log, IMenuSystem system)
     }
 
     /// <summary>Returns false when something newer is registered in place of a key, such as a later version of the app. That one stays as it is.</summary>
-    private bool PutBack(MenuKeyCopy key)
+    /// <param name="justDeleted">Another program can have added keys in that moment. Those can stay next to what was there before.</param>
+    private bool PutBack(MenuKeyCopy key, bool justDeleted = false)
     {
-        var now = system.Copy(key.ForEveryone, key.Path);
-        if (key.Matches(now)) return true;
-        if (now is not null && !key.Covers(now)) return false;
-        // The app can be back for every user instead. The user's old key would win over that one.
-        if (!key.ForEveryone && !key.HadShared && system.Copy(true, key.Path) is not null) return false;
-        system.Restore(key);
-        return key.Matches(system.Copy(key.ForEveryone, key.Path)) ? true : throw new InvalidOperationException(Unverified);
+        var now = Current();
+        if (!key.Matches(now))
+        {
+            if (now is not null && !key.Covers(now)) return false;
+            // The app can be back for every user instead. The user's old key would win over that one.
+            if (!key.ForEveryone && !key.HadShared && system.Copy(true, key.Path) is not null) return false;
+            system.Restore(key);
+            if (!key.Matches(Current())) throw new InvalidOperationException(Unverified);
+        }
+        // The entry is back whether or not this works, and what it leaves behind does no harm.
+        try { system.Forget(key); }
+        catch (Exception ex) { log.Warn($"Menu undo, clearing up: {ex.Message}"); }
+        return true;
+
+        MenuKeyCopy? Current()
+        {
+            var copy = system.Copy(key.ForEveryone, key.Path);
+            return justDeleted ? copy?.Within(key) : copy;
+        }
     }
 }

@@ -112,7 +112,7 @@ You can delete entries marked **Missing**, whose program is gone. To delete one 
 
 Use **History → Undo last** to revert a change or **Restore all** to turn everything back on. MenuDesk copies an entry before deleting it, so you can also select a deletion under **History** and click **Put back**. The history holds the last 200 changes.
 
-Entries stay off or deleted without PowerDesk, so restore them before you remove it. If you've already removed it, search for `Hidden by PowerDesk` under `HKEY_CURRENT_USER\Software` in Registry Editor. Delete each value it finds, then the key it was in if nothing else is left there.
+Entries stay off or deleted without PowerDesk, so restore them before you remove it. If you've already removed it, search for `Hidden by PowerDesk` under `HKEY_CURRENT_USER\Software` in Registry Editor. Delete each value it finds, then the key it was in if nothing else is left there. If `HKEY_LOCAL_MACHINE\Software\PowerDesk` is there, you can delete that too. It holds checksums of the entries that MenuDesk deleted for every user. Without them, MenuDesk can't put those entries back, even if you download PowerDesk again.
 
 ## Settings and backups
 

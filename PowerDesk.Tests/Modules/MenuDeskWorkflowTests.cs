@@ -164,6 +164,8 @@ public sealed class MenuDeskWorkflowTests
             Deleted.Remove(copy.Path);
         }
 
+        public void Forget(MenuKeyCopy copy) { }
+
         public MenuSwitchState? Read(MenuSwitch target) =>
             Deleted.Contains($@"{target.Class}\shell\{target.Key}") ? null : Live.GetValueOrDefault(target);
 
@@ -944,6 +946,31 @@ public sealed class MenuDeskWorkflowTests
             f.Status.Message);
         Assert.Equal([gone], f.Deleted);
         Assert.Equal((all ? 1 : 2, false), (vm.History.Count, vm.UndoLastCommand.CanExecute(null))); // Undo has nothing left to do.
+    });
+
+    [Fact]
+    public Task Undo_MovesPastACopyThatCannotBeVerified() => RunAsync(async f =>
+    {
+        f.AddMissing(forEveryone: true);
+        f.IsAdmin = true;
+        var vm = await f.OpenAsync();
+        vm.AllowDeletingWorking = true;
+        await vm.ToggleAsync(Find(vm, "Tool"));
+        await vm.DeleteAsync(vm.Entries.Where(e => e.Name is "Gone" or "Archiver").ToList());
+
+        // One of the two can still come back, so this stays the change to undo.
+        static bool IsAltered(MenuKeyCopy copy) => copy.Path.EndsWith("Archiver");
+        f.DuringRestore = copy => throw (IsAltered(copy) ? new InvalidOperationException(MenuController.Altered) : new UnauthorizedAccessException());
+        await vm.UndoLastAsync();
+        Assert.Contains("so you can try again", f.Status.Message);
+        f.DuringRestore = copy => { if (IsAltered(copy)) throw new InvalidOperationException(MenuController.Altered); };
+        await vm.UndoLastAsync();
+        Assert.Equal(($"Only part of this changed. {MenuController.Altered}", StatusKind.Warning), (f.Status.Message, f.Status.Kind));
+        Assert.Equal([@"*\shellex\ContextMenuHandlers\Archiver"], f.Deleted);
+
+        vm = await f.OpenAsync();
+        await vm.UndoLastAsync();
+        Assert.Equal(("Turned on: Tool.", false), (f.Status.Message, vm.UndoLastCommand.CanExecute(null)));
     });
 
     [Fact]

@@ -188,6 +188,9 @@ public sealed record MenuKeyCopy(bool ForEveryone, string Path, List<MenuSubkeyC
     /// <summary>True when nothing exists there that this copy does not hold as well.</summary>
     internal bool Covers(MenuKeyCopy other) => Contents().IsSupersetOf(other.Contents());
     internal bool Matches(MenuKeyCopy? other) => other is not null && Contents().SetEquals(other.Contents());
+    /// <summary>This copy without the keys that the other one does not have.</summary>
+    internal MenuKeyCopy Within(MenuKeyCopy other) =>
+        this with { Keys = Keys.IntersectBy(other.Keys.Select(k => k.Path), k => k.Path, StringComparer.OrdinalIgnoreCase).ToList() };
 
     private HashSet<string> Contents() => Keys.SelectMany(key => key.Values
         .Select(v => $"{key.Path}\n{v.Name}\n{v.Kind}\n{Convert.ToHexString(v.Data)}").Append(key.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);

@@ -659,7 +659,8 @@ public sealed partial class MenuDeskViewModel : ObservableObject
         var blocks = deletion.Switches.Select(s => new MenuRequest(s, deletion.EntryName)).ToList();
         var change = await Task.Run(() => _controller.PutBack(deletion.Keys, blocks));
         _rescanRequested = true;
-        deletion.Undone = change.Error is null;
+        // A copy that cannot be verified will not be next time either, and Undo last has to get to the changes before it.
+        deletion.Undone = change.Error is null or MenuController.Altered;
         if (!change.IsEmpty)
         {
             Record(new() { EntryName = deletion.EntryName, IsDeletion = true, IsUndo = true, Switches = change.Changed });
